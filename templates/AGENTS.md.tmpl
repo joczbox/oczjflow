@@ -117,8 +117,9 @@ root="$ORG/$repo"
    zellij --session "$SESSION" action send-keys -p "$pane" Enter
 
    # After the command finishes (or when the output reaches a unique marker):
+   mkdir -p "$root/.opencode/tmp"
    zellij --session "$SESSION" action dump-screen -p "$pane" -f \
-     --path /tmp/opencode/zellij-pane-"$repo".txt
+     --path "$root/.opencode/tmp/zellij-pane-$repo.txt"
    ```
 
    Use unique start/end markers when parsing output from `dump-screen`, for
@@ -168,6 +169,26 @@ zellij --session "$SESSION" action send-keys -p "$pane" Enter
 The `cat` step is mandatory, even for short scripts. Do not execute a work script
 from outside the target tab or from a temporary directory. Scripts are local
 working artifacts; leave them in place for future reference.
+
+## Temporary files
+
+Temporary and disposable artifacts (command-output captures, logs, scratch
+files) MUST be stored inside the tab workspace's `.opencode/tmp` directory,
+not in `/tmp`:
+
+```text
+<tab-workspace>/.opencode/tmp/
+```
+
+- `organization` tab workspace → `__ORG_ROOT__/.opencode/tmp`
+- repository tab workspace → `__ORG_ROOT__/<repo>/.opencode/tmp`
+- worktree workspace → `/wip/worktrees/__ORG__/<worktree>/.opencode/tmp`
+
+Create the directory if needed (`mkdir -p`) before writing to it. This includes
+`dump-screen` captures, script logs, and any intermediate output that only
+needs to outlive a single command. `/tmp` (including `/tmp/opencode`) must not
+be used for project artifacts. `.opencode/tmp` is a local working artifact
+covered by the same exclude rule as `.opencode/` above.
 
 `.opencode/` inside a code clone is a local working artifact: it is not
 committed. Keep it out of `git status` with the clone's local
