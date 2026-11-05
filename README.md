@@ -1,0 +1,66 @@
+# oczjflow — org-centric zellij workflow
+
+Generalizes the per-organization zellij + opencode workflow used for
+`github.com/unbound-force` and `github.com/example-org` so it can be
+applied to any organization (next up: `o3de`).
+
+## The workflow it encodes
+
+- Repositories are cloned under `/wip/src/github.com/<org>/<repo>`. The org
+  root is not itself a git repository.
+- One zellij session per org, named after the org.
+- Tab `organization` (rooted at the org root) for org-wide work; one tab per
+  repository clone, named after the clone directory and rooted at it.
+- Worktrees live outside the org root at `/wip/worktrees/<org>/` and are
+  worked on from the repository's tab with `git -C <worktree>`.
+- Agents (opencode) discover the rules from an `AGENTS.md` at the org root;
+  the file contains the full tab-creation and command-execution procedure, so
+  the setup is self-healing — no static zellij layout files are maintained.
+- Work scripts live in the tab workspace's `.opencode/scripts/` and are
+  `cat`-ed before execution.
+
+## Usage
+
+```sh
+export OCZJFLOW=/wip/src/gogs/roddiekieley/oczjflow
+
+# Preview the rendered AGENTS.md for an org (no files written)
+$OCZJFLOW/bin/oczjflow gen o3de
+
+# Install/refresh AGENTS.md at the org root (backs up any existing one)
+$OCZJFLOW/bin/oczjflow init o3de
+
+# Ensure the zellij session exists and every repo tab is present
+$OCZJFLOW/bin/oczjflow tabs o3de
+
+# Drift report: session/tab/AGENTS.md vs the clones on disk
+$OCZJFLOW/bin/oczjflow status o3de
+```
+
+`<org>` may be given as a bare name (resolved under `/wip/src/github.com`)
+or as an absolute org-root path.
+
+### Excluding clones
+
+List exclusion patterns (one per line, `grep -E` syntax, matched against the
+directory name) in `<org-root>/.oczjflow-ignore`. Typical use: backup
+checkouts such as `o3de.orig.021122`:
+
+```sh
+echo '\.orig\.' > /wip/src/github.com/o3de/.oczjflow-ignore
+```
+
+## Layout
+
+```text
+oczjflow/
+├── bin/oczjflow            CLI entry point
+└── templates/AGENTS.md.tmpl  parameterized workflow document
+```
+
+## Adding a repository to an existing org
+
+Clone it under the org root, then re-run `oczjflow init <org>` (refreshes the
+AGENTS.md table) and `oczjflow tabs <org>` (creates the missing tab). This
+matches the "when another repository is cloned" instruction embedded in the
+generated AGENTS.md.

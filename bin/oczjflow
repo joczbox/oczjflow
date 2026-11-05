@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# oczjflow — org-centric zellij workflow manager.
+#
+# Extracts the unbound-force / example-org org workflow into a reusable
+# procedure: render and install an AGENTS.md at any org root, ensure the
+# per-org zellij session and per-repo tabs exist, and report drift.
+#
+# Usage:
+#   oczjflow gen <org>      Render AGENTS.md for <org> to stdout
+#   oczjflow init <org>     Install/refresh AGENTS.md at the org root
+#   oczjflow tabs <org>     Ensure session + organization tab + one tab per repo
+#   oczjflow status <org>   Drift report: clones vs tabs vs AGENTS.md
+#   oczjflow repos <org>    List the clone directories considered in scope
+#
+# <org> is a bare name resolved under /wip/src/github.com, or an absolute
+# org-root path. Clones may be excluded per-org via <org-root>/.oczjflow-ignore
+# (one grep -E pattern per line, matched against directory names).
+
+set -euo pipefail
+
+OCZJFLOW_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMPLATE="$OCZJFLOW_ROOT/templates/AGENTS.md.tmpl"
+SRC_ROOT=/wip/src/github.com
+
+die() { echo "oczjflow: $*" >&2; exit 1; }
+
+resolve_org_root() {
+  local org=$1
+  if [[ $org == /* ]]; then
+    ORG_ROOT=$org
+  else
+    ORG_ROOT=$SRC_ROOT/$org
+  fi
+  [[ -d $ORG_ROOT ]] || die "org root not found: $ORG_ROOT"
+  ORG=$(basename "$ORG_ROOT")
+}
+
+# Repos in scope: immediate subdirectories that are git repositories, minus
+# any excluded by <org-root>/.oczjflow-ignore.
+list_repos() {
+  local d ignore_file=()
+  [[ -f $ORG_ROOT/.oczjflow-ignore ]] && ignore_file=("$ORG_ROOT/.oczjflow-ignore")
+  for d in "$ORG_ROOT"/*/; do
+    d=${d%/}
+    [[ -e $d/.git ]] || continue
+    local name=${d##*/}
+    if [[ ${#ignore_file[@]} -gt 0 ]] \
+       && grep -Eqf "${ignore_file[0]}" <<<"$name"; then
+      continue
+    fi
+    printf '%s\n' "$name"
+  done | sort
+}
+
+render() {
+  local repos first_repo repo_table tab_table
+  repos=$(list_repos)
+  first_repo=$(head -n1 <<<"$repos")
+  first_repo=${first_repo:-organization}
+
+  repo_table="Repositories currently cloned (each gets its own tab):"
+  tab_table="| Scope                          | Zellij tab      |
+| ------------------------------ | --------------- |
+| This directory / org-wide work | \`organization\`  |"
+  while IFS= read -r repo; do
+    [[ -n $repo ]] || continue
+    repo_table+=$'\n'"- \`$repo/\`"
+    tab_table+=$'\n'"| \`$repo/\`                      | \`$repo\`        |"
+  done <<<"$repos"
+  tab_table+=$'\n'"| \`/wip/worktrees/$ORG/*\` (worktrees) | the repository's tab |"
+
+  sed -e "s|__ORG_ROOT__|$ORG_ROOT|g" \
+      -e "s|__ORG__|$ORG|g" \
+      -e "s|__FIRST_REPO__|$first_repo|g" \
+      "$TEMPLATE" \
+    | awk -v rt="$repo_table" -v tt="$tab_table" '
+        /^__REPO_TABLE__$/ { print rt; next }
+        /^__TAB_TABLE__$/  { print tt; next }
+        { print }'
+}
+
+cmd_gen() {
+  resolve_org_root "$1"
+  render
+}
+
+cmd_init() {
+  resolve_org_root "$1"
+  local target=$ORG_ROOT/AGENTS.md
+  if [[ -f $target ]]; then
+    local bak=$target.bak-$(date +%Y%m%d-%H%M%S)
+    cp "$target" "$bak"
+    echo "backed up existing AGENTS.md -> $bak"
+  fi
+  render >"$target"
+  echo "wrote $target"
+  list_repos | sed 's/^/  repo: /'
+}
+
+cmd_tabs() {
+  resolve_org_root "$1"
+  local session=$ORG repo root
+  zellij list-sessions -s | grep -qx "$session" || {
+    echo "creating detached session: $session"
+    zellij attach --create-background "$session"
+  }
+  ensure_tab() {
+    local name=$1 cwd=$2
+    if zellij --session "$session" action query-tab-names | grep -qx "$name"; then
+      echo "  tab exists: $name"
+    else
+      echo "  creating tab: $name (cwd $cwd)"
+      zellij --session "$session" action new-tab \
+        --name "$name" --cwd "$cwd" --no-focus
+    fi
+  }
+  ensure_tab organization "$ORG_ROOT"
+  while IFS= read -r repo; do
+    [[ -n $repo ]] || continue
+    ensure_tab "$repo" "$ORG_ROOT/$repo"
+  done < <(list_repos)
+}
+
+cmd_status() {
+  resolve_org_root "$1"
+  local session=$ORG repo
+  echo "== org: $ORG ($ORG_ROOT)"
+  if [[ -f $ORG_ROOT/AGENTS.md ]]; then
+    echo "AGENTS.md: present ($(wc -l <"$ORG_ROOT/AGENTS.md") lines)"
+  else
+    echo "AGENTS.md: MISSING (run: oczjflow init $ORG)"
+  fi
+  if zellij list-sessions -s 2>/dev/null | grep -qx "$session"; then
+    echo "session: $session (running)"
+  else
+    echo "session: $session (absent — the AGENTS.md procedure recreates it on demand)"
+  fi
+  echo "repos in scope:"
+  while IFS= read -r repo; do
+    [[ -n $repo ]] || continue
+    local state="no tab"
+    if zellij --session "$session" action query-tab-names 2>/dev/null \
+       | grep -qx "$repo"; then
+      state="tab ok"
+    fi
+    echo "  $repo: $state"
+  done < <(list_repos)
+}
+
+cmd_repos() {
+  resolve_org_root "$1"
+  list_repos
+}
+
+case ${1:-} in
+  gen)    shift; [[ $# -eq 1 ]] || die "usage: oczjflow gen <org>";    cmd_gen "$@" ;;
+  init)   shift; [[ $# -eq 1 ]] || die "usage: oczjflow init <org>";   cmd_init "$@" ;;
+  tabs)   shift; [[ $# -eq 1 ]] || die "usage: oczjflow tabs <org>";   cmd_tabs "$@" ;;
+  status) shift; [[ $# -eq 1 ]] || die "usage: oczjflow status <org>"; cmd_status "$@" ;;
+  repos)  shift; [[ $# -eq 1 ]] || die "usage: oczjflow repos <org>";  cmd_repos "$@" ;;
+  *) sed -n '2,16p' "$0"; exit 1 ;;
+esac
