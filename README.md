@@ -2,12 +2,14 @@
 
 Generalizes the per-organization zellij + opencode workflow used for
 `github.com/unbound-force` and `github.com/example-org` so it can be
-applied to any organization (next up: `o3de`).
+applied to any organization on any git hosting service (github.com,
+codeberg.org, gitlab.com, gogs, ...) — next up: `o3de` on github.com.
 
 ## The workflow it encodes
 
-- Repositories are cloned under `/wip/src/github.com/<org>/<repo>`. The org
-  root is not itself a git repository.
+- Repositories are cloned under `/wip/src/<host>/<org>/<repo>` (e.g.
+  `/wip/src/github.com/o3de/o3de`, `/wip/src/codeberg.org/<org>/<repo>`).
+  The org root is not itself a git repository.
 - One zellij session per org, named after the org.
 - Tab `organization` (rooted at the org root) for org-wide work; one tab per
   repository clone, named after the clone directory and rooted at it.
@@ -37,8 +39,15 @@ $OCZJFLOW/bin/oczjflow tabs o3de
 $OCZJFLOW/bin/oczjflow status o3de
 ```
 
-`<org>` may be given as a bare name (resolved under `/wip/src/github.com`)
-or as an absolute org-root path.
+`<org>` is resolved in one of three ways:
+
+- a bare org name, searched under every configured host root
+  (`github.com`, `codeberg.org`, `gitlab.com`, `gogs`,
+  `src.fedoraproject.org` — extend the `HOSTS` list in `bin/oczjflow` to add
+  another hosting service); it must match exactly one host or the command
+  errors and asks you to disambiguate
+- `<host>/<org>`, e.g. `codeberg.org/forgejo`
+- an absolute org-root path
 
 ### Excluding clones
 

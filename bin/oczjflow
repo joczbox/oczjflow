@@ -12,24 +12,56 @@
 #   oczjflow status <org>   Drift report: clones vs tabs vs AGENTS.md
 #   oczjflow repos <org>    List the clone directories considered in scope
 #
-# <org> is a bare name resolved under /wip/src/github.com, or an absolute
-# org-root path. Clones may be excluded per-org via <org-root>/.oczjflow-ignore
+# <org> is resolved in one of three ways:
+#   - an absolute org-root path
+#   - "<host>/<org>", e.g. "codeberg.org/forgejo" → /wip/src/codeberg.org/forgejo
+#   - a bare "<org>", searched under every configured host root; must be unique
+#     (e.g. "o3de" → /wip/src/github.com/o3de)
+#
+# Clones may be excluded per-org via <org-root>/.oczjflow-ignore
 # (one grep -E pattern per line, matched against directory names).
 
 set -euo pipefail
 
 OCZJFLOW_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMPLATE="$OCZJFLOW_ROOT/templates/AGENTS.md.tmpl"
-SRC_ROOT=/wip/src/github.com
+SRC_ROOT=/wip/src
+# Git hosting services whose org workspaces live at /wip/src/<host>/<org>.
+# Extend this list when adding another hosting service.
+HOSTS=(github.com codeberg.org gitlab.com gogs src.fedoraproject.org)
 
 die() { echo "oczjflow: $*" >&2; exit 1; }
 
-resolve_org_root() {
-  local org=$1
-  if [[ $org == /* ]]; then
-    ORG_ROOT=$org
+host_for_path() {
+  local p=${1#"$SRC_ROOT"/}
+  if [[ $p == "$1" || $p != */* ]]; then
+    echo unknown-host
   else
-    ORG_ROOT=$SRC_ROOT/$org
+    echo "${p%%/*}"
+  fi
+}
+
+resolve_org_root() {
+  local arg=$1 host matches=()
+  if [[ $arg == /* ]]; then
+    ORG_ROOT=$arg
+    HOST=$(host_for_path "$ORG_ROOT")
+  elif [[ $arg == */* ]]; then
+    HOST=${arg%%/*}
+    ORG_ROOT=$SRC_ROOT/$arg
+  else
+    # Bare org name: search every configured host root.
+    for host in "${HOSTS[@]}"; do
+      [[ -d $SRC_ROOT/$host/$arg ]] && matches+=("$SRC_ROOT/$host/$arg")
+    done
+    case ${#matches[@]} in
+      1) ORG_ROOT=${matches[0]} ;;
+      0) die "org '$arg' not found under any host root: ${HOSTS[*]}" ;;
+      *) die "org '$arg' is ambiguous, matches:
+${matches[*]}
+use '<host>/<org>' to disambiguate" ;;
+    esac
+    HOST=$(host_for_path "$ORG_ROOT")
   fi
   [[ -d $ORG_ROOT ]] || die "org root not found: $ORG_ROOT"
   ORG=$(basename "$ORG_ROOT")
@@ -70,6 +102,7 @@ render() {
   tab_table+=$'\n'"| \`/wip/worktrees/$ORG/*\` (worktrees) | the repository's tab |"
 
   sed -e "s|__ORG_ROOT__|$ORG_ROOT|g" \
+      -e "s|__HOST__|$HOST|g" \
       -e "s|__ORG__|$ORG|g" \
       -e "s|__FIRST_REPO__|$first_repo|g" \
       "$TEMPLATE" \
