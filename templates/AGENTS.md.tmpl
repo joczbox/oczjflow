@@ -55,6 +55,7 @@ only tab whose name is not a repository directory.
 If the required tab does not exist, create it **before** executing any shell
 command for that scope. Do not create a duplicate tab when one already exists.
 
+__SESSION_TOKEN_SECTION__
 ## Procedure
 
 Set the tab name and root. For a project repository, the tab name is the first
@@ -109,7 +110,17 @@ root="$ORG/$repo"
      | head -n1)
    ```
 
-5. Run commands in that pane and capture the result from it:
+5. Export the per-org session environment once in this tab's shell (the shell
+   is reused, so once is enough). This is what makes `GH_TOKEN` /
+   `GH_CONFIG_DIR` independent of any `gh auth` login elsewhere on the machine:
+
+   ```sh
+   zellij --session "$SESSION" action write-chars -p "$pane" \
+     " . \"$ORG/.opencode/session-env.sh\""
+   zellij --session "$SESSION" action send-keys -p "$pane" Enter
+   ```
+
+   Then run commands in that pane and capture the result from it:
 
    ```sh
    zellij --session "$SESSION" action write-chars -p "$pane" \

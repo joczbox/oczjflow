@@ -59,12 +59,25 @@ checkouts such as `o3de.orig.021122`:
 echo '\.orig\.' > /wip/src/github.com/o3de/.oczjflow-ignore
 ```
 
+### Per-session GitHub token
+
+For `github.com` orgs, the generated AGENTS.md documents a workspace-local token
+so `gh auth login` in another session cannot change what this workspace uses.
+`oczjflow init <org>` scaffolds `<org-root>/.opencode/session-env.sh` (600) and
+`<org-root>/.opencode/ghconfig/` (700) but never writes a token; create
+`<org-root>/.opencode/tmp/gh.env` (600, `GH_TOKEN=...`) yourself, then source
+`session-env.sh` in each tab. `oczjflow status <org>` reports whether the files
+exist and whether the token still authenticates. See
+`templates/session-gh-token.md.tmpl` for the full contract.
+
 ## Layout
 
 ```text
 oczjflow/
-├── bin/oczjflow            CLI entry point
-└── templates/AGENTS.md.tmpl  parameterized workflow document
+├── bin/oczjflow                    CLI entry point
+└── templates/
+    ├── AGENTS.md.tmpl              parameterized workflow document
+    └── session-gh-token.md.tmpl    per-session GitHub token contract (github.com only)
 ```
 
 ## Adding a repository to an existing org

@@ -85,7 +85,7 @@ list_repos() {
 }
 
 render() {
-  local repos first_repo repo_table tab_table
+  local repos first_repo repo_table tab_table token_section="" token_template
   repos=$(list_repos)
   first_repo=$(head -n1 <<<"$repos")
   first_repo=${first_repo:-organization}
@@ -101,20 +101,79 @@ render() {
   done <<<"$repos"
   tab_table+=$'\n'"| \`/wip/worktrees/$ORG/*\` (worktrees) | the repository's tab |"
 
+  # The per-session token contract is GitHub-specific.
+  if [[ $HOST == github.com ]]; then
+    token_template="$OCZJFLOW_ROOT/templates/session-gh-token.md.tmpl"
+    [[ -f $token_template ]] || die "missing $token_template"
+    token_section=$(<"$token_template")
+    token_section=${token_section//__ORG_ROOT__/"$ORG_ROOT"}
+    token_section=${token_section//__ORG__/"$ORG"}
+  fi
+
   sed -e "s|__ORG_ROOT__|$ORG_ROOT|g" \
       -e "s|__HOST__|$HOST|g" \
       -e "s|__ORG__|$ORG|g" \
       -e "s|__FIRST_REPO__|$first_repo|g" \
       "$TEMPLATE" \
-    | awk -v rt="$repo_table" -v tt="$tab_table" '
+    | TOKEN_SECTION="$token_section" awk -v rt="$repo_table" -v tt="$tab_table" '
         /^__REPO_TABLE__$/ { print rt; next }
         /^__TAB_TABLE__$/  { print tt; next }
+        /^__SESSION_TOKEN_SECTION__$/ {
+          if (ENVIRON["TOKEN_SECTION"] != "") {
+            print ENVIRON["TOKEN_SECTION"]; print ""
+          }
+          next
+        }
         { print }'
 }
 
 cmd_gen() {
   resolve_org_root "$1"
   render
+}
+
+# Create the workspace-local GitHub session scaffolding. Never writes a token:
+# the token file is the user's to create (mode 600, `GH_TOKEN=...`).
+scaffold_session_env() {
+  if [[ $HOST != github.com ]]; then
+    echo "session env: skipped (host $HOST is not github.com)"
+    return 0
+  fi
+  local dir=$ORG_ROOT/.opencode
+  local envf=$dir/session-env.sh
+  mkdir -p "$dir/ghconfig" "$dir/tmp"
+  chmod 700 "$dir/ghconfig" "$dir/tmp"
+
+  if [[ -e $envf ]]; then
+    echo "session env: kept $envf"
+  else
+    (
+      umask 077
+      cat >"$envf" <<'ENV'
+# Per-org-session environment for the __ORG__ zellij workspace.
+# Source this in every tab of the `__ORG__` session:
+#   . __ORG_ROOT__/.opencode/session-env.sh
+# GH_TOKEN takes precedence over any global `gh auth login` on this machine.
+ORG=__ORG_ROOT__
+export GH_CONFIG_DIR="$ORG/.opencode/ghconfig"
+if [[ -f "$ORG/.opencode/tmp/gh.env" ]]; then
+  set -a
+  . "$ORG/.opencode/tmp/gh.env"
+  set +a
+fi
+ENV
+    )
+    sed -i -e "s|__ORG_ROOT__|$ORG_ROOT|g" -e "s|__ORG__|$ORG|g" "$envf"
+    chmod 600 "$envf"
+    echo "session env: wrote $envf"
+  fi
+
+  if [[ -f $dir/tmp/gh.env ]]; then
+    echo "session token: present ($dir/tmp/gh.env)"
+  else
+    echo "session token: MISSING — create it once with:"
+    echo "  ( umask 077; printf 'GH_TOKEN=%s\\n' '<token>' > $dir/tmp/gh.env )"
+  fi
 }
 
 cmd_init() {
@@ -128,6 +187,7 @@ cmd_init() {
   render >"$target"
   echo "wrote $target"
   list_repos | sed 's/^/  repo: /'
+  scaffold_session_env
 }
 
 cmd_tabs() {
@@ -178,6 +238,34 @@ cmd_status() {
     fi
     echo "  $repo: $state"
   done < <(list_repos)
+
+  echo "github session env:"
+  local dir=$ORG_ROOT/.opencode
+  if [[ -f $dir/session-env.sh ]]; then
+    echo "  session-env.sh: present (mode $(stat -c %a "$dir/session-env.sh" 2>/dev/null || echo '?'))"
+  else
+    echo "  session-env.sh: MISSING (run: oczjflow init $ORG, or create it by hand)"
+  fi
+  if [[ -d $dir/ghconfig ]]; then
+    echo "  ghconfig: present (mode $(stat -c %a "$dir/ghconfig" 2>/dev/null || echo '?'))"
+  else
+    echo "  ghconfig: MISSING"
+  fi
+  if [[ -f $dir/tmp/gh.env ]]; then
+    local tok
+    tok=$(sed -n 's/^GH_TOKEN=//p' "$dir/tmp/gh.env" | head -1)
+    echo "  token file: present (length ${#tok})"
+    if [[ -n $tok ]] && command -v gh >/dev/null; then
+      if GH_CONFIG_DIR="$dir/ghconfig" GH_TOKEN="$tok" \
+           gh auth status >/dev/null 2>&1; then
+        echo "  token: gh auth status ok"
+      else
+        echo "  token: gh auth status FAILED (expired, or missing repo scope)"
+      fi
+    fi
+  else
+    echo "  token file: MISSING ($dir/tmp/gh.env)"
+  fi
 }
 
 cmd_repos() {
