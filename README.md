@@ -53,6 +53,25 @@ $OCZJFLOW/bin/oczjflow status o3de
 - `<host>/<org>`, e.g. `codeberg.org/forgejo`
 - an absolute org-root path
 
+The host-root prefix defaults to `/wip/src` and can be overridden with the
+`OCZJFLOW_SRC_ROOT` environment variable — `tests/render.sh` uses this to run
+against an isolated fixture tree. Pitfall to be aware of when testing: `HOST`
+is derived from the org path below the source root, so a fixture created
+under `/wip/src/github.com/...` resolves to `github.com` even when you meant
+to test a non-github org — always point `OCZJFLOW_SRC_ROOT` at a scratch tree
+in that case.
+
+## Tests
+
+```sh
+bash tests/render.sh
+```
+
+Regression tests for the render/init pipeline: GitHub-only token section,
+placeholder substitution, byte-for-byte shell-snippet survival (`\n` escapes
+and line continuations), host-qualified worktree paths, init idempotency,
+and backup behavior — all against an isolated `mktemp -d` fixture.
+
 ### Excluding clones
 
 List exclusion patterns (one per line, `grep -E` syntax, matched against the

@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# render.sh — regression tests for oczjflow's render/init pipeline.
+#
+# Uses an isolated fixture tree (OCZJFLOW_SRC_ROOT override) so no real org
+# workspace is touched. No dependencies beyond bash, coreutils, and the
+# oczjflow repo itself. Prints PASS/FAIL per assertion; exits non-zero on
+# any failure.
+set -uo pipefail
+
+OCZJFLOW_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OCZJFLOW=$OCZJFLOW_ROOT/bin/oczjflow
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+FAILURES=0
+
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; FAILURES=$((FAILURES + 1)); }
+
+assert_contains() { # name, needle, file
+  if grep -qF -- "$2" "$3"; then pass "$1"; else fail "$1 (missing: $2)"; fi
+}
+assert_not_contains() { # name, needle, file
+  if grep -qF -- "$2" "$3"; then fail "$1 (unexpected: $2)"; else pass "$1"; fi
+}
+
+mkdir -p "$TMP/github.com/acme/repo-a/.git" "$TMP/codeberg.org/acme/repo-c/.git"
+GH_FIXTURE=$TMP/github.com/acme
+CB_FIXTURE=$TMP/codeberg.org/acme
+export OCZJFLOW_SRC_ROOT=$TMP
+
+# --- a. GitHub-only token section -----------------------------------------
+"$OCZJFLOW" gen "$GH_FIXTURE" >"$TMP/gh.md"
+"$OCZJFLOW" gen "$CB_FIXTURE" >"$TMP/cb.md"
+[[ $(grep -c 'Per-session GitHub token' "$TMP/gh.md") -eq 1 ]] \
+  && pass "a1: github render has token section exactly once" \
+  || fail "a1: github render token-section count != 1"
+[[ $(grep -c 'Per-session GitHub token' "$TMP/cb.md") -eq 0 ]] \
+  && pass "a2: non-github render has no token section" \
+  || fail "a2: non-github render contains token section"
+
+# --- b. no leftover placeholders --------------------------------------------
+# The rendered procedure legitimately contains __CMD_START__/__CMD_END__
+# marker examples, so assert on the actual template placeholder set.
+if grep -nE '__ORG_ROOT__|__HOST__|__ORG__|__SESSION__|__FIRST_REPO__|__OCZJFLOW_VERSION__|__REPO_TABLE__|__TAB_TABLE__|__SESSION_TOKEN_SECTION__' \
+     "$TMP/gh.md" "$TMP/cb.md" >/dev/null; then
+  fail "b: leftover template placeholders in render"
+else
+  pass "b: no leftover template placeholders"
+fi
+
+# --- c. shell snippets survive byte-for-byte -------------------------------
+assert_contains "c1: printf escape intact (backslash-n)" \
+  "printf 'GH_TOKEN=%s\n'" "$TMP/gh.md"
+if grep -B1 'GH_CONFIG_DIR="$GH_CONFIG_DIR" gh auth login --with-token' "$TMP/gh.md" \
+    | head -1 | grep -q '\\$'; then
+  pass "c2: line continuation before gh auth login intact"
+else
+  fail "c2: line continuation before gh auth login mangled"
+fi
+
+# --- d. worktree bullets are host-qualified (I1 regression) -----------------
+assert_contains "d1: scripts worktree bullet host-qualified" \
+  "/wip/worktrees/github.com/acme/<worktree>" "$TMP/gh.md"
+assert_contains "d2: tmp worktree bullet host-qualified" \
+  "/wip/worktrees/github.com/acme/<worktree>/.opencode/tmp" "$TMP/gh.md"
+assert_not_contains "d3: no unqualified worktree root" \
+  "/wip/worktrees/acme" "$TMP/gh.md"
+
+# --- e. init is idempotent and never writes a token -------------------------
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/init1.log" 2>&1 || fail "e0: first init failed"
+ENVF=$GH_FIXTURE/.opencode/session-env.sh
+[[ -f $ENVF ]] || fail "e0: session-env.sh not created"
+sha_one=$(sha1sum "$ENVF" | cut -d' ' -f1)
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/init2.log" 2>&1 || fail "e0: second init failed"
+sha_two=$(sha1sum "$ENVF" | cut -d' ' -f1)
+[[ $sha_one == "$sha_two" ]] \
+  && pass "e1: session-env.sh byte-identical across inits" \
+  || fail "e1: session-env.sh changed on re-init"
+if [[ -e $GH_FIXTURE/.opencode/tmp/gh.env ]]; then
+  fail "e2: init created a token file"
+else
+  pass "e2: init never creates gh.env"
+fi
+
+# --- f. init backs up a pre-existing AGENTS.md and leaves it non-empty ------
+[[ -s $GH_FIXTURE/AGENTS.md ]] || fail "f0: AGENTS.md empty after init"
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/init3.log" 2>&1
+if ls "$GH_FIXTURE"/AGENTS.md.bak-* >/dev/null 2>&1 && [[ -s $GH_FIXTURE/AGENTS.md ]]; then
+  pass "f: init backs up AGENTS.md and target stays non-empty"
+else
+  fail "f: backup missing or target empty"
+fi
+
+echo "---"
+if [[ $FAILURES -eq 0 ]]; then
+  echo "all render tests passed"
+  exit 0
+fi
+echo "$FAILURES assertion(s) failed"
+exit 1
