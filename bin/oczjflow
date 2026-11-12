@@ -65,6 +65,11 @@ use '<host>/<org>' to disambiguate" ;;
   fi
   [[ -d $ORG_ROOT ]] || die "org root not found: $ORG_ROOT"
   ORG=$(basename "$ORG_ROOT")
+  # Fully qualified session name (Option A): every org workspace gets a
+  # zellij session named "<host>:<org>" so same-named orgs on different
+  # hosting services never collide. Zellij forbids '/' in session names,
+  # so the host/org separator is ':' (scp-style).
+  SESSION=$HOST:$ORG
 }
 
 # Repos in scope: immediate subdirectories that are git repositories, minus
@@ -99,7 +104,7 @@ render() {
     repo_table+=$'\n'"- \`$repo/\`"
     tab_table+=$'\n'"| \`$repo/\`                      | \`$repo\`        |"
   done <<<"$repos"
-  tab_table+=$'\n'"| \`/wip/worktrees/$ORG/*\` (worktrees) | the repository's tab |"
+  tab_table+=$'\n'"| \`/wip/worktrees/$HOST/$ORG/*\` (worktrees) | the repository's tab |"
 
   # The per-session token contract is GitHub-specific.
   if [[ $HOST == github.com ]]; then
@@ -108,11 +113,13 @@ render() {
     token_section=$(<"$token_template")
     token_section=${token_section//__ORG_ROOT__/"$ORG_ROOT"}
     token_section=${token_section//__ORG__/"$ORG"}
+    token_section=${token_section//__SESSION__/"$SESSION"}
   fi
 
   sed -e "s|__ORG_ROOT__|$ORG_ROOT|g" \
       -e "s|__HOST__|$HOST|g" \
       -e "s|__ORG__|$ORG|g" \
+      -e "s|__SESSION__|$SESSION|g" \
       -e "s|__FIRST_REPO__|$first_repo|g" \
       "$TEMPLATE" \
     | TOKEN_SECTION="$token_section" awk -v rt="$repo_table" -v tt="$tab_table" '
@@ -192,11 +199,32 @@ cmd_init() {
 
 cmd_tabs() {
   resolve_org_root "$1"
-  local session=$ORG repo root
-  zellij list-sessions -s | grep -qx "$session" || {
-    echo "creating detached session: $session"
-    zellij attach --create-background "$session"
-  }
+  local session=$SESSION repo
+  if zellij list-sessions -s | grep -qx "$session"; then
+    echo "session: $session (running)"
+  else
+    # Create the detached session with a layout so all tabs exist from birth:
+    # zellij silently ignores `action new-tab` on sessions that have never
+    # been attached by a client.
+    local layout=$ORG_ROOT/.opencode/tmp/oczjflow-tabs-layout.kdl
+    mkdir -p "$ORG_ROOT/.opencode/tmp"
+    {
+      echo 'layout {'
+      echo "    tab name=\"organization\" focus=true {"
+      echo "        pane cwd=\"$ORG_ROOT\""
+      echo '    }'
+      while IFS= read -r repo; do
+        [[ -n $repo ]] || continue
+        echo "    tab name=\"$repo\" {"
+        echo "        pane cwd=\"$ORG_ROOT/$repo\""
+        echo '    }'
+      done < <(list_repos)
+      echo '}'
+    } >"$layout"
+    echo "creating detached session with tab layout: $session"
+    zellij --layout "$layout" attach --create-background "$session"
+    sleep 1
+  fi
   ensure_tab() {
     local name=$1 cwd=$2
     if zellij --session "$session" action query-tab-names | grep -qx "$name"; then
@@ -204,7 +232,14 @@ cmd_tabs() {
     else
       echo "  creating tab: $name (cwd $cwd)"
       zellij --session "$session" action new-tab \
-        --name "$name" --cwd "$cwd" --no-focus
+        --name "$name" --cwd "$cwd" --no-focus >/dev/null
+      sleep 0.3
+      if ! zellij --session "$session" action query-tab-names | grep -qx "$name"; then
+        echo "  WARNING: tab $name was NOT created — zellij ignores new-tab on" >&2
+        echo "  detached sessions. Attach once (zellij attach $session) and" >&2
+        echo "  re-run, or recreate: zellij delete-session -f $session && $0 tabs <org>" >&2
+        return 1
+      fi
     fi
   }
   ensure_tab organization "$ORG_ROOT"
@@ -216,12 +251,12 @@ cmd_tabs() {
 
 cmd_status() {
   resolve_org_root "$1"
-  local session=$ORG repo
+  local session=$SESSION repo
   echo "== org: $ORG ($ORG_ROOT)"
   if [[ -f $ORG_ROOT/AGENTS.md ]]; then
     echo "AGENTS.md: present ($(wc -l <"$ORG_ROOT/AGENTS.md") lines)"
   else
-    echo "AGENTS.md: MISSING (run: oczjflow init $ORG)"
+    echo "AGENTS.md: MISSING (run: oczjflow init $SESSION)"
   fi
   if zellij list-sessions -s 2>/dev/null | grep -qx "$session"; then
     echo "session: $session (running)"
@@ -244,7 +279,7 @@ cmd_status() {
   if [[ -f $dir/session-env.sh ]]; then
     echo "  session-env.sh: present (mode $(stat -c %a "$dir/session-env.sh" 2>/dev/null || echo '?'))"
   else
-    echo "  session-env.sh: MISSING (run: oczjflow init $ORG, or create it by hand)"
+    echo "  session-env.sh: MISSING (run: oczjflow init $SESSION, or create it by hand)"
   fi
   if [[ -d $dir/ghconfig ]]; then
     echo "  ghconfig: present (mode $(stat -c %a "$dir/ghconfig" 2>/dev/null || echo '?'))"

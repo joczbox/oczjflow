@@ -10,10 +10,14 @@ codeberg.org, gitlab.com, gogs, ...) — next up: `o3de` on github.com.
 - Repositories are cloned under `/wip/src/<host>/<org>/<repo>` (e.g.
   `/wip/src/github.com/o3de/o3de`, `/wip/src/codeberg.org/<org>/<repo>`).
   The org root is not itself a git repository.
-- One zellij session per org, named after the org.
+- One zellij session per org, named with the fully qualified `<host>:<org>`
+  (scp-style, e.g. `github.com:o3de`) so same-named orgs on different hosting
+  services never collide — zellij forbids '/' in session names, so ':' is the
+  separator; `oczjflow` requires `<host>/<org>` (slash form) to address an
+  org whose name exists on multiple hosts.
 - Tab `organization` (rooted at the org root) for org-wide work; one tab per
   repository clone, named after the clone directory and rooted at it.
-- Worktrees live outside the org root at `/wip/worktrees/<org>/` and are
+- Worktrees live outside the org root at `/wip/worktrees/<host>/<org>/` and are
   worked on from the repository's tab with `git -C <worktree>`.
 - Agents (opencode) discover the rules from an `AGENTS.md` at the org root;
   the file contains the full tab-creation and command-execution procedure, so

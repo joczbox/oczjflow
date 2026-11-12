@@ -17,7 +17,7 @@ Internal workspace worktrees live outside this organization root, scoped by
 organization:
 
 ```text
-/wip/worktrees/__ORG__/<repo>-<role>
+/wip/worktrees/__HOST__/__ORG__/<repo>-<role>
 ```
 
 Rules:
@@ -30,10 +30,11 @@ Rules:
 - A worktree is not a new scope: use the repository's tab and run commands with
   `git -C <worktree>`, never from a new tab.
 
-## Mandatory rule: use the `__ORG__` Zellij session
+## Mandatory rule: use the `__SESSION__` Zellij session
 
 All shell commands that read or modify a project repository under this directory
-MUST run in the Zellij session named **`__ORG__`**, in the tab whose name
+MUST run in the Zellij session named **`__SESSION__`** (fully qualified:
+`host:org`), in the tab whose name
 exactly matches the repository directory name.
 
 Top-level work that does not belong to a single project repository — org-wide
@@ -63,13 +64,13 @@ path component below this directory. For org-wide work, use the `organization`
 tab rooted at this directory.
 
 ```sh
-SESSION=__ORG__
+SESSION=__SESSION__
 ORG=__ORG_ROOT__
 repo=__FIRST_REPO__                # repository directory / tab name
 root="$ORG/$repo"
 
 # Or, for a worktree of a repository (same tab):
-# root=/wip/worktrees/__ORG__/<repo>-<role>
+# root=/wip/worktrees/__HOST__/__ORG__/<repo>-<role>
 
 # Or, for top-level org-wide work:
 # repo=organization
@@ -100,6 +101,12 @@ root="$ORG/$repo"
    ```
 
    Wait for the tab's shell prompt to appear before sending input.
+
+   Caveat: on a session that has never been attached by a client, zellij
+   silently ignores `action new-tab` — after creating a tab, verify it with
+   `query-tab-names`. For bulk creation on a detached session, use
+   `oczjflow tabs <host>/<org>`, which applies a tab layout at session
+   creation instead.
 
 4. Resolve the tab's terminal pane:
 

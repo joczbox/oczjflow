@@ -49,7 +49,7 @@ printf '%s\n' "$GH_TOKEN" | \
 
 Rules:
 
-- Source `session-env.sh` in every tab of the `__ORG__` session before running
+- Source `session-env.sh` in every tab of the `__SESSION__` session before running
   anything that calls `gh` or pushes over `https`; the `Procedure` step below
   does this once per tab and the shell is reused.
 - Never run a bare `gh auth login` for this workspace — it rewrites the global
