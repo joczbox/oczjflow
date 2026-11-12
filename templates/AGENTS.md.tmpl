@@ -50,7 +50,7 @@ tab, and never use a repository tab for org-wide work.
 
 When another `__ORG__` repository is cloned into this directory, add a tab named
 after the clone's directory name and add a row to the tables above (re-running
-`oczjflow init __ORG__` regenerates this file). The `organization` tab is the
+`oczjflow init __HOST__/__ORG__` regenerates this file). The `organization` tab is the
 only tab whose name is not a repository directory.
 
 If the required tab does not exist, create it **before** executing any shell
@@ -166,7 +166,7 @@ that tab's workspace, not in `/tmp`:
 
 - `organization` tab workspace → `__ORG_ROOT__`
 - repository tab workspace → `__ORG_ROOT__/<repo>`
-- worktree workspace → `/wip/worktrees/__ORG__/<worktree>`
+- worktree workspace → `/wip/worktrees/__HOST__/__ORG__/<worktree>`
 
 Create the directory if needed and keep the script after execution for future
 reference.
@@ -200,7 +200,7 @@ not in `/tmp`:
 
 - `organization` tab workspace → `__ORG_ROOT__/.opencode/tmp`
 - repository tab workspace → `__ORG_ROOT__/<repo>/.opencode/tmp`
-- worktree workspace → `/wip/worktrees/__ORG__/<worktree>/.opencode/tmp`
+- worktree workspace → `/wip/worktrees/__HOST__/__ORG__/<worktree>/.opencode/tmp`
 
 Create the directory if needed (`mkdir -p`) before writing to it. This includes
 `dump-screen` captures, script logs, and any intermediate output that only
