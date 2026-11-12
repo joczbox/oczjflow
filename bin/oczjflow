@@ -25,7 +25,7 @@ set -euo pipefail
 
 OCZJFLOW_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMPLATE="$OCZJFLOW_ROOT/templates/AGENTS.md.tmpl"
-SRC_ROOT=/wip/src
+SRC_ROOT=${OCZJFLOW_SRC_ROOT:-/wip/src}
 # Git hosting services whose org workspaces live at /wip/src/<host>/<org>.
 # Extend this list when adding another hosting service.
 HOSTS=(github.com codeberg.org gitlab.com gogs src.fedoraproject.org)
@@ -123,13 +123,20 @@ render() {
     token_section=${token_section//__SESSION__/"$SESSION"}
   fi
 
-  sed -e "s|__ORG_ROOT__|$ORG_ROOT|g" \
-      -e "s|__HOST__|$HOST|g" \
-      -e "s|__ORG__|$ORG|g" \
-      -e "s|__SESSION__|$SESSION|g" \
-      -e "s|__FIRST_REPO__|$first_repo|g" \
-      -e "s|__OCZJFLOW_VERSION__|$(oczjflow_version)|g" \
-      "$TEMPLATE" \
+  # Substitute the scalar placeholders with bash parameter expansion, not sed
+  # s///: sed interprets '&', '\' and '|' in the replacement, so an org path
+  # containing '&' would corrupt the output. Bash replacements are literal.
+  # (The token section below deliberately keeps its ENVIRON/awk path — do not
+  # convert it to awk -v or sed, which decode '\n' in shell snippets.)
+  local rendered
+  rendered=$(<"$TEMPLATE")
+  rendered=${rendered//__ORG_ROOT__/$ORG_ROOT}
+  rendered=${rendered//__HOST__/$HOST}
+  rendered=${rendered//__ORG__/$ORG}
+  rendered=${rendered//__SESSION__/$SESSION}
+  rendered=${rendered//__FIRST_REPO__/$first_repo}
+  rendered=${rendered//__OCZJFLOW_VERSION__/$(oczjflow_version)}
+  printf '%s\n' "$rendered" \
     | TOKEN_SECTION="$token_section" awk -v rt="$repo_table" -v tt="$tab_table" '
         /^__REPO_TABLE__$/ { print rt; next }
         /^__TAB_TABLE__$/  { print tt; next }
@@ -191,6 +198,16 @@ ENV
   fi
 }
 
+# Keep the three newest AGENTS.md.bak-* backups, prune older ones.
+prune_backups() {
+  local old
+  while IFS= read -r old; do
+    [[ -n $old ]] || continue
+    rm -f "$old"
+    echo "pruned old backup: $old"
+  done < <(ls -1t "$ORG_ROOT"/AGENTS.md.bak-* 2>/dev/null | tail -n +4)
+}
+
 cmd_init() {
   resolve_org_root "$1"
   local target=$ORG_ROOT/AGENTS.md
@@ -198,8 +215,16 @@ cmd_init() {
     local bak=$target.bak-$(date +%Y%m%d-%H%M%S)
     cp "$target" "$bak"
     echo "backed up existing AGENTS.md -> $bak"
+    prune_backups
   fi
-  render >"$target"
+  # Render to a temporary file and move into place so a failed render never
+  # truncates the existing AGENTS.md.
+  local tmp_target=$target.tmp.$$
+  if ! render >"$tmp_target"; then
+    rm -f "$tmp_target"
+    die "render failed; $target left unchanged"
+  fi
+  mv "$tmp_target" "$target"
   echo "wrote $target"
   list_repos | sed 's/^/  repo: /'
   scaffold_session_env
@@ -280,6 +305,17 @@ cmd_status() {
   else
     echo "session: $session (absent — the AGENTS.md procedure recreates it on demand)"
   fi
+  # Legacy bare-name session left over from before host-qualified renaming.
+  if [[ $HOST != unknown-host ]] \
+     && zellij list-sessions -s 2>/dev/null | grep -qx "$ORG"; then
+    echo "WARNING: legacy session '$ORG' still exists; the current name is '$SESSION'."
+    echo "         Remove it with: zellij delete-session -f $ORG"
+  fi
+  # Pre-rename worktree root left in place after the host-scoped migration.
+  if [[ -d /wip/worktrees/$ORG ]]; then
+    echo "WARNING: legacy worktree root /wip/worktrees/$ORG exists; the scheme is"
+    echo "         /wip/worktrees/$HOST/$ORG — migrate worktrees with: git -C <worktree> worktree move <worktree> /wip/worktrees/$HOST/$ORG/<name>"
+  fi
   echo "repos in scope:"
   while IFS= read -r repo; do
     [[ -n $repo ]] || continue
@@ -295,7 +331,13 @@ cmd_status() {
     echo "github session env:"
     local dir=$ORG_ROOT/.opencode
     if [[ -f $dir/session-env.sh ]]; then
-      echo "  session-env.sh: present (mode $(stat -c %a "$dir/session-env.sh" 2>/dev/null || echo '?'))"
+      local env_mode
+      env_mode=$(stat -c %a "$dir/session-env.sh" 2>/dev/null || echo '?')
+      echo "  session-env.sh: present (mode $env_mode)"
+      [[ $env_mode != 600 ]] && {
+        echo "  WARNING: session-env.sh mode is $env_mode, should be 600"
+        echo "           fix with: chmod 600 $dir/session-env.sh"
+      }
     else
       echo "  session-env.sh: MISSING (run: oczjflow init $SESSION, or create it by hand)"
     fi
@@ -305,9 +347,14 @@ cmd_status() {
       echo "  ghconfig: MISSING"
     fi
     if [[ -f $dir/tmp/gh.env ]]; then
-      local tok
+      local tok tok_mode
+      tok_mode=$(stat -c %a "$dir/tmp/gh.env" 2>/dev/null || echo '?')
       tok=$(sed -n 's/^GH_TOKEN=//p' "$dir/tmp/gh.env" | head -1)
-      echo "  token file: present (length ${#tok})"
+      echo "  token file: present (mode $tok_mode, length ${#tok})"
+      [[ $tok_mode != 600 ]] && {
+        echo "  WARNING: token file mode is $tok_mode, should be 600"
+        echo "           fix with: chmod 600 $dir/tmp/gh.env"
+      }
       if [[ -n $tok ]] && command -v gh >/dev/null; then
         if GH_CONFIG_DIR="$dir/ghconfig" GH_TOKEN="$tok" \
              gh auth status >/dev/null 2>&1; then
