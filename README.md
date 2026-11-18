@@ -61,22 +61,6 @@ under `/wip/src/github.com/...` resolves to `github.com` even when you meant
 to test a non-github org — always point `OCZJFLOW_SRC_ROOT` at a scratch tree
 in that case.
 
-## Tests
-
-```sh
-bash tests/render.sh
-```
-
-Regression tests for the render/init pipeline: GitHub-only token section,
-placeholder substitution, byte-for-byte shell-snippet survival (`\n` escapes
-and line continuations), host-qualified worktree paths, init idempotency,
-and backup behavior — all against an isolated `mktemp -d` fixture.
-
-## License
-
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the
-full text.
-
 ### Excluding clones
 
 List exclusion patterns (one per line, `grep -E` syntax, matched against the
@@ -98,6 +82,17 @@ so `gh auth login` in another session cannot change what this workspace uses.
 exist and whether the token still authenticates. See
 `templates/session-gh-token.md.tmpl` for the full contract.
 
+## Tests
+
+```sh
+bash tests/render.sh
+```
+
+Regression tests for the render/init pipeline: GitHub-only token section,
+placeholder substitution, byte-for-byte shell-snippet survival (`\n` escapes
+and line continuations), host-qualified worktree paths, init idempotency,
+and backup behavior — all against an isolated `mktemp -d` fixture.
+
 ## Layout
 
 ```text
@@ -114,3 +109,11 @@ Clone it under the org root, then re-run `oczjflow init <org>` (refreshes the
 AGENTS.md table) and `oczjflow tabs <org>` (creates the missing tab). This
 matches the "when another repository is cloned" instruction embedded in the
 generated AGENTS.md.
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the
+full text. Standalone source files carry an
+`SPDX-License-Identifier: Apache-2.0` header; the GitHub token section
+template is a document fragment and is covered by the LICENSE and the SPDX
+header of the document that embeds it (`templates/AGENTS.md.tmpl`).

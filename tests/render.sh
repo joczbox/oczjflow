@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # render.sh — regression tests for oczjflow's render/init pipeline.
 #
 # Uses an isolated fixture tree (OCZJFLOW_SRC_ROOT override) so no real org

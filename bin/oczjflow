@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # oczjflow — org-centric zellij workflow manager.
 #
 # Extracts the unbound-force / example-org org workflow into a reusable
