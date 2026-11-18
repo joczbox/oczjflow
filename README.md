@@ -28,7 +28,7 @@ codeberg.org, gitlab.com, gogs, ...) — next up: `o3de` on github.com.
 ## Usage
 
 ```sh
-export OCZJFLOW=/wip/src/gogs/roddiekieley/oczjflow
+export OCZJFLOW=/path/to/oczjflow
 
 # Preview the rendered AGENTS.md for an org (no files written)
 $OCZJFLOW/bin/oczjflow gen o3de
