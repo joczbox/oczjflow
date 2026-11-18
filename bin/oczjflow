@@ -12,6 +12,7 @@
 #   oczjflow tabs <org>     Ensure session + organization tab + one tab per repo
 #   oczjflow status <org>   Drift report: clones vs tabs vs AGENTS.md
 #   oczjflow repos <org>    List the clone directories considered in scope
+#   oczjflow scaffold <org> Create GitHub session scaffolding only (no AGENTS.md write)
 #
 # <org> is resolved in one of three ways:
 #   - an absolute org-root path
@@ -389,11 +390,19 @@ cmd_repos() {
   list_repos
 }
 
+# Create only the GitHub session scaffolding, without touching AGENTS.md.
+# Useful for orgs whose AGENTS.md is hand-written (not oczjflow-generated).
+cmd_scaffold() {
+  resolve_org_root "$1"
+  scaffold_session_env
+}
+
 case ${1:-} in
   gen)    shift; [[ $# -eq 1 ]] || die "usage: oczjflow gen <org>";    cmd_gen "$@" ;;
   init)   shift; [[ $# -eq 1 ]] || die "usage: oczjflow init <org>";   cmd_init "$@" ;;
   tabs)   shift; [[ $# -eq 1 ]] || die "usage: oczjflow tabs <org>";   cmd_tabs "$@" ;;
   status) shift; [[ $# -eq 1 ]] || die "usage: oczjflow status <org>"; cmd_status "$@" ;;
   repos)  shift; [[ $# -eq 1 ]] || die "usage: oczjflow repos <org>";  cmd_repos "$@" ;;
+  scaffold) shift; [[ $# -eq 1 ]] || die "usage: oczjflow scaffold <org>"; cmd_scaffold "$@" ;;
   *) sed -n '2,16p' "$0"; exit 1 ;;
 esac

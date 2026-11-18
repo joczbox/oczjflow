@@ -41,6 +41,10 @@ $OCZJFLOW/bin/oczjflow tabs o3de
 
 # Drift report: session/tab/AGENTS.md vs the clones on disk
 $OCZJFLOW/bin/oczjflow status o3de
+
+# GitHub session scaffolding only (no AGENTS.md write) — for orgs whose
+# AGENTS.md is hand-written rather than oczjflow-generated
+$OCZJFLOW/bin/oczjflow scaffold o3de
 ```
 
 `<org>` is resolved in one of three ways:
