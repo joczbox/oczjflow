@@ -72,6 +72,11 @@ placeholder substitution, byte-for-byte shell-snippet survival (`\n` escapes
 and line continuations), host-qualified worktree paths, init idempotency,
 and backup behavior — all against an isolated `mktemp -d` fixture.
 
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the
+full text.
+
 ### Excluding clones
 
 List exclusion patterns (one per line, `grep -E` syntax, matched against the
