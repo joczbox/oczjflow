@@ -241,8 +241,22 @@ cmd_tabs() {
     # been attached by a client.
     local layout=$ORG_ROOT/.opencode/tmp/oczjflow-tabs-layout.kdl
     mkdir -p "$ORG_ROOT/.opencode/tmp"
+    # Wrap every tab in the bar plugins via default_tab_template. Bare tabs
+    # in a custom layout get no bars (only the first tab inherits zellij's
+    # built-in default), and the pre-0.46 `zellij:bars` + role syntax is
+    # silently dropped by zellij 0.46. `tab-bar`/`status-bar` are the
+    # canonical 0.46 locations.
     {
       echo 'layout {'
+      echo '    default_tab_template {'
+      echo '        pane size=1 borderless=true {'
+      echo '            plugin location="tab-bar"'
+      echo '        }'
+      echo '        children'
+      echo '        pane size=1 borderless=true {'
+      echo '            plugin location="status-bar"'
+      echo '        }'
+      echo '    }'
       echo "    tab name=\"organization\" focus=true {"
       echo "        pane cwd=\"$ORG_ROOT\""
       echo '    }'
