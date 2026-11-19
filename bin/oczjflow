@@ -13,6 +13,7 @@
 #   oczjflow status <org>   Drift report: clones vs tabs vs AGENTS.md
 #   oczjflow repos <org>    List the clone directories considered in scope
 #   oczjflow scaffold <org> Create GitHub session scaffolding only (no AGENTS.md write)
+#   oczjflow worktrees <org>  Refresh + list opencode worktrees for each clone
 #
 # <org> is resolved in one of three ways:
 #   - an absolute org-root path
@@ -210,6 +211,43 @@ prune_backups() {
   done < <(ls -1t "$ORG_ROOT"/AGENTS.md.bak-* 2>/dev/null | tail -n +4)
 }
 
+# Point opencode's worktree creation at the host-scoped worktree root.
+# Only sets worktree.directory when absent; never rewrites an existing value
+# and never touches other opencode.json settings.
+ensure_worktree_config() {
+  local file=$ORG_ROOT/opencode.json
+  local desired=/wip/worktrees/$HOST/$ORG
+  local tmp=$file.tmp.$$
+  if [[ ! -f $file ]]; then
+    printf '{\n  "$schema": "https://opencode.ai/config.json",\n  "worktree": {\n    "directory": "%s"\n  }\n}\n' \
+      "$desired" >"$file"
+    echo "opencode config: wrote $file (worktree.directory=$desired)"
+    return 0
+  fi
+  if ! jq -e . "$file" >/dev/null 2>&1; then
+    echo "opencode config: skipped $file (not plain JSON — add \"worktree\": {\"directory\": \"$desired\"} manually)" >&2
+    return 0
+  fi
+  local current
+  current=$(jq -r '.worktree.directory // empty' "$file")
+  if [[ $current == "$desired" ]]; then
+    echo "opencode config: worktree.directory already $desired"
+    return 0
+  fi
+  if [[ -n $current ]]; then
+    echo "opencode config: keeping existing worktree.directory=$current (wanted $desired)" >&2
+    return 0
+  fi
+  if jq --arg d "$desired" '.worktree = ((.worktree // {}) + {directory: $d})' \
+       "$file" >"$tmp"; then
+    mv "$tmp" "$file"
+    echo "opencode config: set worktree.directory=$desired in $file"
+  else
+    rm -f "$tmp"
+    echo "opencode config: failed to update $file" >&2
+  fi
+}
+
 cmd_init() {
   resolve_org_root "$1"
   local target=$ORG_ROOT/AGENTS.md
@@ -230,6 +268,7 @@ cmd_init() {
   echo "wrote $target"
   list_repos | sed 's/^/  repo: /'
   scaffold_session_env
+  ensure_worktree_config
 }
 
 cmd_tabs() {
@@ -395,6 +434,38 @@ cmd_repos() {
 cmd_scaffold() {
   resolve_org_root "$1"
   scaffold_session_env
+  ensure_worktree_config
+}
+
+# Refresh and list the opencode worktree cache for every cloned repo.
+# Worktrees created or moved outside opencode are invisible until refreshed;
+# worktree discovery is per opencode project, and a project must be a git
+# repository (an org root is not, so org-rooted sessions see no worktrees).
+cmd_worktrees() {
+  resolve_org_root "$1"
+  command -v opencode >/dev/null || die "opencode CLI not found in PATH"
+  command -v jq >/dev/null || die "jq not found in PATH"
+  local projects repo path pid
+  projects=$(opencode api get /api/project 2>/dev/null) \
+    || die "cannot query opencode projects (is the service running?)"
+  while IFS= read -r repo; do
+    [[ -n $repo ]] || continue
+    path=$ORG_ROOT/$repo
+    pid=$(jq -r --arg p "$path" '.[] | select(.canonical==$p) | .id' \
+            <<<"$projects" | head -1)
+    if [[ -z $pid || $pid == null ]]; then
+      echo "$repo: no opencode project at $path (start a session there once)"
+      continue
+    fi
+    if ! opencode api post /api/worktree/refresh \
+           --data "{\"projectID\":\"$pid\"}" >/dev/null 2>&1; then
+      echo "$repo: refresh failed" >&2
+      continue
+    fi
+    echo "$repo:"
+    opencode api get "/api/worktree?projectID=$pid" 2>/dev/null \
+      | jq -r '.[] | "  \(.directory)\(if .strategy then " (" + .strategy + ")" else "" end)"'
+  done < <(list_repos)
 }
 
 case ${1:-} in
@@ -404,5 +475,6 @@ case ${1:-} in
   status) shift; [[ $# -eq 1 ]] || die "usage: oczjflow status <org>"; cmd_status "$@" ;;
   repos)  shift; [[ $# -eq 1 ]] || die "usage: oczjflow repos <org>";  cmd_repos "$@" ;;
   scaffold) shift; [[ $# -eq 1 ]] || die "usage: oczjflow scaffold <org>"; cmd_scaffold "$@" ;;
+  worktrees) shift; [[ $# -eq 1 ]] || die "usage: oczjflow worktrees <org>"; cmd_worktrees "$@" ;;
   *) sed -n '2,16p' "$0"; exit 1 ;;
 esac
