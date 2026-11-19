@@ -144,6 +144,7 @@ render() {
     [[ -f $token_template ]] || die "missing $token_template"
     token_section=$(<"$token_template")
     token_section=${token_section//__ORG_ROOT__/"$ORG_ROOT"}
+    token_section=${token_section//__HOST__/"$HOST"}
     token_section=${token_section//__ORG__/"$ORG"}
     token_section=${token_section//__SESSION__/"$SESSION"}
   fi

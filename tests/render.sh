@@ -116,6 +116,10 @@ fi
   && pass "h5: marker persists the opt-in without the flag" \
   || fail "h5: marker not honoured"
 
+grep -qF 'oczjflow init codeberg.org/acme' "$TMP/cb-gh.md" \
+  && pass "h6: token section uses the host-qualified init invocation" \
+  || fail "h6: token section has a bare-org init invocation"
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

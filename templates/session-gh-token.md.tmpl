@@ -25,7 +25,7 @@ Create the token file once, with restrictive permissions from the start:
 ( umask 077; printf 'GH_TOKEN=%s\n' '<token>' > __ORG_ROOT__/.opencode/tmp/gh.env )
 ```
 
-`session-env.sh` — created by `oczjflow init __ORG__`, and left untouched if it
+`session-env.sh` — created by `oczjflow init __HOST__/__ORG__`, and left untouched if it
 already exists:
 
 ```sh
