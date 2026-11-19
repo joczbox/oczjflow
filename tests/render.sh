@@ -94,6 +94,39 @@ else
   fail "f: backup missing or target empty"
 fi
 
+# --- g. init sets opencode worktree.directory safely ----------------------
+CFG=$GH_FIXTURE/opencode.json
+if jq -e '.worktree.directory == "/wip/worktrees/github.com/acme"' "$CFG" >/dev/null 2>&1; then
+  pass "g1: init sets worktree.directory to the host-scoped root"
+else
+  fail "g1: worktree.directory missing or wrong"
+fi
+sha_cfg_one=$(sha1sum "$CFG" | cut -d' ' -f1)
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/init4.log" 2>&1
+sha_cfg_two=$(sha1sum "$CFG" | cut -d' ' -f1)
+[[ $sha_cfg_one == "$sha_cfg_two" ]] \
+  && pass "g2: opencode.json unchanged across inits" \
+  || fail "g2: opencode.json rewritten on re-init"
+
+# pre-existing unrelated settings survive the merge
+rm -f "$CFG"
+printf '{\n  "$schema": "https://opencode.ai/config.json",\n  "model": "keep-me"\n}\n' >"$CFG"
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/init5.log" 2>&1
+if jq -e '.model == "keep-me" and .worktree.directory == "/wip/worktrees/github.com/acme"' "$CFG" >/dev/null 2>&1; then
+  pass "g3: existing opencode.json keys preserved"
+else
+  fail "g3: merge clobbered existing opencode.json settings"
+fi
+
+# an existing, different worktree.directory is never overwritten
+jq '.worktree.directory = "/custom/place"' "$CFG" >"$TMP/cfg" && mv "$TMP/cfg" "$CFG"
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/init6.log" 2>&1
+if [[ $(jq -r '.worktree.directory' "$CFG") == "/custom/place" ]]; then
+  pass "g4: existing worktree.directory left untouched"
+else
+  fail "g4: existing worktree.directory overwritten"
+fi
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

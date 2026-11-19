@@ -86,6 +86,31 @@ so `gh auth login` in another session cannot change what this workspace uses.
 exist and whether the token still authenticates. See
 `templates/session-gh-token.md.tmpl` for the full contract.
 
+### Worktrees and opencode
+
+opencode discovers worktrees **per project**, and a project's canonical directory
+must itself be a git repository. An org root is not a repository, so a session
+rooted at `/wip/src/<host>/<org>` sees no worktrees — `/worktrees` reflects the
+current session's project only. Worktree results are also cached: worktrees
+created or moved with plain `git worktree add|move` do not appear until the
+cache is refreshed.
+
+```sh
+# refresh and list the worktrees of every cloned repo in the org
+$OCZJFLOW/bin/oczjflow worktrees o3de
+```
+
+Run it after `git worktree add`, `git worktree move`, or `git worktree remove`.
+To get the `/worktrees` TUI view, use a session rooted at the repository clone
+rather than the org root.
+
+`oczjflow init` and `oczjflow scaffold` also set `worktree.directory` in the
+org-root `opencode.json` to `/wip/worktrees/<host>/<org>`, so worktrees created
+by opencode land in the same host-scoped scheme. The merge only applies when
+`worktree.directory` is absent: existing values are never overwritten, other
+settings are preserved, and non-JSON (JSONC-with-comments) files are skipped
+with a warning.
+
 ## Tests
 
 ```sh
