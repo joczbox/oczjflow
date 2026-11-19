@@ -86,6 +86,20 @@ so `gh auth login` in another session cannot change what this workspace uses.
 exist and whether the token still authenticates. See
 `templates/session-gh-token.md.tmpl` for the full contract.
 
+#### Workspaces hosted elsewhere but pushing to GitHub
+
+The token contract is on by default only for `github.com` orgs. If a workspace's
+clones are hosted on another service (gogs, GitLab, ...) but one of its
+repositories has a `github.com` remote, opt in explicitly:
+
+```sh
+$OCZJFLOW/bin/oczjflow init <host>/<org> --github     # or: scaffold ... --github
+```
+
+`--github` writes `<org-root>/.oczjflow-github`; from then on
+`gen`/`init`/`scaffold`/`status` treat the workspace as GitHub-token-enabled —
+the generated AGENTS.md gains the token section and scaffold creates
+`session-env.sh`. Remove the marker file to return to the default.
 ### Worktrees and opencode
 
 opencode discovers worktrees **per project**, and a project's canonical directory

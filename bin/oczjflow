@@ -15,6 +15,12 @@
 #   oczjflow scaffold <org> Create GitHub session scaffolding only (no AGENTS.md write)
 #   oczjflow worktrees <org>  Refresh + list opencode worktrees for each clone
 #
+# Options:
+#   --github   Enable the GitHub token contract for a workspace whose clones are
+#              hosted elsewhere but whose repository has a github.com remote
+#              (writes the <org-root>/.oczjflow-github marker; honoured by
+#              gen/init/scaffold/status)
+#
 # <org> is resolved in one of three ways:
 #   - an absolute org-root path
 #   - "<host>/<org>", e.g. "codeberg.org/forgejo" → /wip/src/codeberg.org/forgejo
@@ -99,6 +105,23 @@ oczjflow_version() {
   git -C "$OCZJFLOW_ROOT" describe --always --dirty 2>/dev/null || echo unknown
 }
 
+# The per-session GitHub token contract is enabled for github.com orgs by
+# default. A workspace whose clones are hosted elsewhere but whose repository
+# has a github.com remote can opt in explicitly: '--github' writes the marker
+# file below, and gen/init/scaffold/status honour it from then on.
+github_contract_enabled() {
+  [[ ${FORCE_GITHUB:-0} == 1 ]] \
+    || [[ $HOST == github.com ]] \
+    || [[ -f $ORG_ROOT/.oczjflow-github ]]
+}
+
+enable_github_contract() {
+  local marker=$ORG_ROOT/.oczjflow-github
+  [[ -f $marker ]] && return 0
+  echo "GitHub token contract enabled for this workspace (host $HOST)." >"$marker"
+  echo "github contract: enabled for this workspace ($marker)"
+}
+
 render() {
   local repos first_repo repo_table tab_table token_section="" token_template
   repos=$(list_repos)
@@ -116,12 +139,13 @@ render() {
   done <<<"$repos"
   tab_table+=$'\n'"| \`/wip/worktrees/$HOST/$ORG/*\` (worktrees) | the repository's tab |"
 
-  # The per-session token contract is GitHub-specific.
-  if [[ $HOST == github.com ]]; then
+  # The per-session token contract is GitHub-specific (or opted in per org).
+  if github_contract_enabled; then
     token_template="$OCZJFLOW_ROOT/templates/session-gh-token.md.tmpl"
     [[ -f $token_template ]] || die "missing $token_template"
     token_section=$(<"$token_template")
     token_section=${token_section//__ORG_ROOT__/"$ORG_ROOT"}
+    token_section=${token_section//__HOST__/"$HOST"}
     token_section=${token_section//__ORG__/"$ORG"}
     token_section=${token_section//__SESSION__/"$SESSION"}
   fi
@@ -160,8 +184,8 @@ cmd_gen() {
 # Create the workspace-local GitHub session scaffolding. Never writes a token:
 # the token file is the user's to create (mode 600, `GH_TOKEN=...`).
 scaffold_session_env() {
-  if [[ $HOST != github.com ]]; then
-    echo "session env: skipped (host $HOST is not github.com)"
+  if ! github_contract_enabled; then
+    echo "session env: skipped (host $HOST is not github.com; pass --github to enable the token contract)"
     return 0
   fi
   local dir=$ORG_ROOT/.opencode
@@ -250,6 +274,7 @@ ensure_worktree_config() {
 
 cmd_init() {
   resolve_org_root "$1"
+  [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
   local target=$ORG_ROOT/AGENTS.md
   if [[ -f $target ]]; then
     local bak=$target.bak-$(date +%Y%m%d-%H%M%S)
@@ -382,7 +407,7 @@ cmd_status() {
     echo "  $repo: $state"
   done < <(list_repos)
 
-  if [[ $HOST == github.com ]]; then
+  if github_contract_enabled; then
     echo "github session env:"
     local dir=$ORG_ROOT/.opencode
     if [[ -f $dir/session-env.sh ]]; then
@@ -433,6 +458,7 @@ cmd_repos() {
 # Useful for orgs whose AGENTS.md is hand-written (not oczjflow-generated).
 cmd_scaffold() {
   resolve_org_root "$1"
+  [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
   scaffold_session_env
   ensure_worktree_config
 }
@@ -468,13 +494,28 @@ cmd_worktrees() {
   done < <(list_repos)
 }
 
+# Parse one <org> plus an optional --github flag.
+parse_org_args() {
+  FORCE_GITHUB=0
+  ARG_ORG=""
+  local a
+  for a in "$@"; do
+    case $a in
+      --github) FORCE_GITHUB=1 ;;
+      -*) die "unknown option: $a" ;;
+      *) [[ -z $ARG_ORG ]] || die "unexpected extra argument: $a"; ARG_ORG=$a ;;
+    esac
+  done
+  [[ -n $ARG_ORG ]] || die "missing <org>"
+}
+
 case ${1:-} in
-  gen)    shift; [[ $# -eq 1 ]] || die "usage: oczjflow gen <org>";    cmd_gen "$@" ;;
-  init)   shift; [[ $# -eq 1 ]] || die "usage: oczjflow init <org>";   cmd_init "$@" ;;
-  tabs)   shift; [[ $# -eq 1 ]] || die "usage: oczjflow tabs <org>";   cmd_tabs "$@" ;;
-  status) shift; [[ $# -eq 1 ]] || die "usage: oczjflow status <org>"; cmd_status "$@" ;;
-  repos)  shift; [[ $# -eq 1 ]] || die "usage: oczjflow repos <org>";  cmd_repos "$@" ;;
-  scaffold) shift; [[ $# -eq 1 ]] || die "usage: oczjflow scaffold <org>"; cmd_scaffold "$@" ;;
-  worktrees) shift; [[ $# -eq 1 ]] || die "usage: oczjflow worktrees <org>"; cmd_worktrees "$@" ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  gen)    shift; parse_org_args "$@"; cmd_gen "$ARG_ORG" ;;
+  init)   shift; parse_org_args "$@"; cmd_init "$ARG_ORG" ;;
+  tabs)   shift; parse_org_args "$@"; cmd_tabs "$ARG_ORG" ;;
+  status) shift; parse_org_args "$@"; cmd_status "$ARG_ORG" ;;
+  repos)  shift; parse_org_args "$@"; cmd_repos "$ARG_ORG" ;;
+  scaffold) shift; parse_org_args "$@"; cmd_scaffold "$ARG_ORG" ;;
+  worktrees) shift; parse_org_args "$@"; cmd_worktrees "$ARG_ORG" ;;
+  *) sed -n '2,20p' "$0"; exit 1 ;;
 esac

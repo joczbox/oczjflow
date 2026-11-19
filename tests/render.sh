@@ -126,6 +126,31 @@ if [[ $(jq -r '.worktree.directory' "$CFG") == "/custom/place" ]]; then
 else
   fail "g4: existing worktree.directory overwritten"
 fi
+# --- h. cross-host GitHub contract opt-in (--github) ----------------------
+"$OCZJFLOW" gen "$CB_FIXTURE" --github >"$TMP/cb-gh.md"
+[[ $(grep -c 'Per-session GitHub token' "$TMP/cb-gh.md") -eq 1 ]] \
+  && pass "h1: gen --github renders the token section for a non-github org" \
+  || fail "h1: gen --github did not render the token section"
+
+"$OCZJFLOW" init "$CB_FIXTURE" --github >"$TMP/init7.log" 2>&1
+[[ -f $CB_FIXTURE/.oczjflow-github ]] \
+  && pass "h2: init --github writes the opt-in marker" \
+  || fail "h2: opt-in marker missing"
+[[ $(grep -c 'Per-session GitHub token' "$CB_FIXTURE/AGENTS.md") -eq 1 ]] \
+  && pass "h3: opted-in AGENTS.md contains the token section once" \
+  || fail "h3: opted-in AGENTS.md token section wrong"
+[[ -f $CB_FIXTURE/.opencode/session-env.sh ]] \
+  && [[ $(stat -c %a "$CB_FIXTURE/.opencode/session-env.sh") == 600 ]] \
+  && pass "h4: opted-in scaffold creates session-env.sh (600)" \
+  || fail "h4: opted-in session-env.sh missing or bad mode"
+"$OCZJFLOW" gen "$CB_FIXTURE" >"$TMP/cb-gh2.md"
+[[ $(grep -c 'Per-session GitHub token' "$TMP/cb-gh2.md") -eq 1 ]] \
+  && pass "h5: marker persists the opt-in without the flag" \
+  || fail "h5: marker not honoured"
+
+grep -qF 'oczjflow init codeberg.org/acme' "$TMP/cb-gh.md" \
+  && pass "h6: token section uses the host-qualified init invocation" \
+  || fail "h6: token section has a bare-org init invocation"
 
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
