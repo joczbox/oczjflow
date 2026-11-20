@@ -152,6 +152,86 @@ grep -qF 'oczjflow init codeberg.org/acme' "$TMP/cb-gh.md" \
   && pass "h6: token section uses the host-qualified init invocation" \
   || fail "h6: token section has a bare-org init invocation"
 
+# --- j. AGENTS.md ownership: region replaced, foreign blocks preserved -----
+A=$GH_FIXTURE/AGENTS.md
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj1.log" 2>&1
+if [[ $(grep -cF '<!-- BEGIN oczjflow -->' "$A") -eq 1 \
+   && $(grep -cF '<!-- END oczjflow -->' "$A") -eq 1 ]]; then
+  pass "j1: init writes exactly one ownership region"
+else
+  fail "j1: ownership markers missing or duplicated"
+fi
+
+cat >>"$A" <<'FOREIGN'
+
+## Convention Packs
+
+This repository uses convention packs scaffolded by
+unbound-force.
+
+<!-- SPECKIT START -->
+For additional context, read the current plan
+<!-- SPECKIT END -->
+FOREIGN
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj2.log" 2>&1
+grep -q 'ownership: region' "$TMP/initj2.log" \
+  && pass "j2: re-init replaces only the region" \
+  || fail "j2: init did not report region ownership"
+if [[ $(grep -c '^## Convention Packs' "$A") -eq 1 \
+   && $(grep -c 'SPECKIT START' "$A") -eq 1 ]]; then
+  pass "j3: foreign blocks survive re-init exactly once"
+else
+  fail "j3: foreign blocks lost or duplicated"
+fi
+sha_after=$(sha1sum "$A" | cut -d' ' -f1)
+"$OCZJFLOW" init "$GH_FIXTURE" >/dev/null 2>&1
+[[ $(sha1sum "$A" | cut -d' ' -f1) == "$sha_after" ]] \
+  && pass "j4: init idempotent with foreign content" \
+  || fail "j4: repeated init changed the file"
+
+# legacy layout: old-style render (no markers) plus appended uf/Speckit blocks
+"$OCZJFLOW" gen "$GH_FIXTURE" | sed '1d;$d' >"$TMP/legacy.md"
+cat >>"$TMP/legacy.md" <<'FOREIGN'
+
+## Convention Packs
+
+legacy uf section
+
+<!-- SPECKIT START -->
+legacy plan block
+<!-- SPECKIT END -->
+FOREIGN
+cp "$TMP/legacy.md" "$A"
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj5.log" 2>&1
+grep -q 'ownership: legacy' "$TMP/initj5.log" \
+  && pass "j5: legacy file adopted" \
+  || fail "j5: legacy adoption not reported"
+if [[ $(grep -cF '<!-- BEGIN oczjflow -->' "$A") -eq 1 \
+   && $(grep -c 'legacy uf section' "$A") -eq 1 \
+   && $(grep -c 'legacy plan block' "$A") -eq 1 ]]; then
+  pass "j6: legacy adoption preserves foreign blocks"
+else
+  fail "j6: legacy adoption lost blocks"
+fi
+
+# foreign-owned file without markers or stamp
+printf '# Hand-written rules\n\nCustom content.\n' >"$A"
+"$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj6.log" 2>&1
+grep -q 'ownership: foreign' "$TMP/initj6.log" \
+  && pass "j7: foreign file preserved and region appended" \
+  || fail "j7: foreign adoption not reported"
+if [[ $(grep -c 'Hand-written rules' "$A") -eq 1 \
+   && $(grep -cF '<!-- BEGIN oczjflow -->' "$A") -eq 1 ]]; then
+  pass "j8: foreign content retained"
+else
+  fail "j8: foreign content lost"
+fi
+
+status_out=$("$OCZJFLOW" status "$GH_FIXTURE")
+grep -q 'up to date; .*preserved' <<<"$status_out" \
+  && pass "j9: status reports region freshness with foreign content" \
+  || fail "j9: status did not report region freshness"
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"
