@@ -356,6 +356,184 @@ grep -qx 'repo-a' "$TMP/a-repos.txt" \
 assert_not_contains "k18: plain mode has no repo-mode prose" \
   "is itself a git repository" "$TMP/a-gen.md"
 
+# --- l. pre-spec plans in .opencode/plans --------------------------------
+PO=$TMP/gogs/planorg
+mkdir -p "$PO/repo-a/.git"
+"$OCZJFLOW" plan new "$PO" --target repo-a --slug demo --title "Demo feature" \
+  >"$TMP/plan-new1.log" 2>&1
+"$OCZJFLOW" plan new "$PO" --target repo-a --slug second \
+  >"$TMP/plan-new2.log" 2>&1
+if [[ -f $PO/.opencode/plans/plan-0001-demo.md \
+   && -f $PO/.opencode/plans/plan-0002-second.md ]]; then
+  pass "l1: plan new allocates org-global ids with the plan- prefix"
+else
+  fail "l1: plan files not created as expected"
+fi
+grep -q '^target: repo-a$' "$PO/.opencode/plans/plan-0001-demo.md" \
+  && pass "l2: front matter records the target" \
+  || fail "l2: target missing from front matter"
+
+"$OCZJFLOW" plan ready "$PO" 0001 >"$TMP/plan-ready1.log" 2>&1
+[[ $? -ne 0 ]] \
+  && pass "l3: a skeleton plan is not ready" \
+  || fail "l3: empty skeleton passed validation"
+
+P1=$PO/.opencode/plans/plan-0001-demo.md
+cat >"$P1" <<'PLAN'
+---
+plan: 0001
+slug: demo
+status: draft
+created: 2026-11-24
+updated: 2026-11-24
+target: repo-a
+speckit_root: null
+spec: null
+supersedes: null
+related: []
+---
+
+# Plan 0001 — Demo feature
+
+## Objective
+
+Deliver the demo.
+
+## Context
+
+Fixture.
+
+## Spec Input
+
+### User scenarios
+
+A user runs the demo.
+
+### Functional requirements
+
+- FR-001: the demo works.
+
+### Success criteria
+
+- SC-001: demo verified.
+
+## Technical Notes
+
+Implement in repo-a.
+
+## Decisions
+
+Keep it small.
+
+## Open questions
+
+None.
+
+## Validation
+
+Run the demo.
+
+## Revision history
+
+- 2026-11-24 — created.
+PLAN
+"$OCZJFLOW" plan ready "$PO" 0001 >/dev/null 2>&1
+grep -q '^status: ready$' "$P1" \
+  && pass "l4: a completed plan becomes ready" \
+  || fail "l4: ready status not recorded"
+
+"$OCZJFLOW" plan promote "$PO" 0001 >"$TMP/plan-promote1.log" 2>&1
+[[ $? -ne 0 ]] \
+  && pass "l5: promote refuses a root without .specify" \
+  || fail "l5: promote ignored missing .specify"
+
+mkdir -p "$PO/repo-a/.specify"
+"$OCZJFLOW" plan promote "$PO" 0001 >"$TMP/plan-promote2.log" 2>&1
+grep -q 'Do NOT pass --number' "$TMP/plan-promote2.log" \
+  && pass "l6: promotion warns against per-short-name numbering" \
+  || fail "l6: numbering warning missing"
+grep -q '^speckit_root: repo-a$' "$P1" \
+  && pass "l7: plain-mode promotion targets the repository" \
+  || fail "l7: speckit_root not recorded"
+
+mkdir -p "$PO/repo-a/specs/001-demo"
+printf '# Feature Specification: demo\n' >"$PO/repo-a/specs/001-demo/spec.md"
+"$OCZJFLOW" plan link "$PO" 0001 specs/001-demo >"$TMP/plan-link.log" 2>&1
+if grep -q '^status: promoted$' "$P1" && grep -q '^spec: specs/001-demo$' "$P1"; then
+  pass "l8: link records the spec and promotes the plan"
+else
+  fail "l8: promotion not recorded"
+fi
+
+"$OCZJFLOW" status "$PO" >"$TMP/plan-status.log" 2>&1
+grep -q '^plans: 1 draft, 0 ready, 1 promoted' "$TMP/plan-status.log" \
+  && pass "l9: status reports plan counts" \
+  || fail "l9: plan counts missing"
+
+# repository layout: promotion prefers the org root when it has .specify
+RB=$TMP/gogs/repomode
+mkdir -p "$RB/apps/Widget"
+git -C "$RB" init -q -b main
+git -C "$RB" config user.email t@example.com
+git -C "$RB" config user.name T
+git -C "$RB/apps/Widget" init -q -b main
+git -C "$RB/apps/Widget" config user.email t@example.com
+git -C "$RB/apps/Widget" config user.name T
+printf 'x\n' >"$RB/apps/Widget/f"
+git -C "$RB/apps/Widget" add f
+git -C "$RB/apps/Widget" commit -qm init
+sha=$(git -C "$RB/apps/Widget" rev-parse HEAD)
+git -C "$RB" update-index --add --cacheinfo 160000,"$sha",apps/Widget
+git -C "$RB" commit -qm parent
+mkdir -p "$RB/.specify"
+"$OCZJFLOW" plan new "$RB" --target apps/Widget --slug repo-demo >/dev/null 2>&1
+RP=$RB/.opencode/plans/plan-0001-repo-demo.md
+cat >"$RP" <<'PLAN'
+---
+plan: 0001
+slug: repo-demo
+status: draft
+created: 2026-11-24
+updated: 2026-11-24
+target: apps/Widget
+speckit_root: null
+spec: null
+supersedes: null
+related: []
+---
+
+# Plan 0001 — repo-demo
+
+## Objective
+
+Outcome.
+
+## Spec Input
+
+### User scenarios
+
+Story.
+
+## Technical Notes
+
+Approach.
+
+## Revision history
+
+- 2026-11-24 — created.
+PLAN
+"$OCZJFLOW" plan ready "$RB" 0001 >/dev/null 2>&1
+"$OCZJFLOW" plan promote "$RB" 0001 >/dev/null 2>&1
+grep -q '^speckit_root: \.$' "$RP" \
+  && pass "l10: repo-mode promotion targets the org root" \
+  || fail "l10: org-root speckit_root not selected"
+
+if ! ls "$PO/.opencode/plans" | grep -qvE '^plan-[0-9]{4}-.*\.md$'; then
+  pass "l11: only plan-NNNN-slug.md files are created"
+else
+  fail "l11: unexpected file in the plans directory"
+fi
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

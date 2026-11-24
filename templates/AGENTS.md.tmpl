@@ -16,6 +16,29 @@ shared Zellij and OpenCode setup used to work on them.
 
 __REPO_TABLE__
 
+## Plans and SpecKit
+
+Ideation happens in one place per organization:
+`__ORG_ROOT__/.opencode/plans/`. Plans are local working artifacts (never
+committed); committed SpecKit specs are the durable record.
+
+- Create a brief with
+  `oczjflow plan new __HOST__/__ORG__ --target <repo|organization> --slug <slug>`.
+  Files are named `plan-NNNN-slug.md` with an org-global four-digit id.
+- One file per effort. Revise it in place and append to `## Revision history`.
+  Never create `-revised`, `-CORRECTED`, or `-progress` siblings.
+- Keep `## Spec Input` behaviour-focused (user scenarios, functional
+  requirements, success criteria). Put implementation detail in
+  `## Technical Notes`.
+- Lifecycle: `draft` -> `ready` -> `promoted`, or `superseded`/`abandoned`.
+- `oczjflow plan ready` validates the required sections. `oczjflow plan promote`
+  prints the `/speckit.specify` -> `/speckit.plan` -> `/speckit.tasks` sequence
+  for the correct SpecKit root; `oczjflow plan link` records the spec directory.
+- Never pass a per-short-name `--number` to SpecKit: omit `--number` so
+  `create-new-feature.sh` uses the global maximum.
+- In a repository layout, SpecKit runs at the org root (submodules have no
+  `.specify`). In a plain layout it runs in the target repository.
+
 ## Worktrees
 
 Internal workspace worktrees live outside this organization root, scoped by

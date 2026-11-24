@@ -212,6 +212,46 @@ that merely contains a `## Convention Packs` section is therefore treated as
 Do not hand-edit inside the markers; put project-specific content outside them
 (or in a separate file included by your agent tooling).
 
+### Plans and SpecKit
+
+Ideation and pre-spec planning happen in one org-wide, local-only directory:
+
+```text
+<org-root>/.opencode/plans/plan-0001-plan-workflow.md
+```
+
+- Files are `plan-NNNN-slug.md` with an org-global four-digit id.
+- One file per effort; revise it in place and append to `## Revision history`.
+  There are no `-revised`, `-CORRECTED`, or `-progress` siblings.
+- Front matter records `status`, `target`, `speckit_root`, and the resulting
+  `spec`. Status is `draft`, `ready`, `promoted`, `superseded`, or `abandoned`.
+- Plans are never committed. Promotion into a committed spec is the durability
+  boundary; the spec must not depend on the local plan file.
+
+```sh
+$OCZJFLOW/bin/oczjflow plan new <org> --target <repo|organization> --slug <slug>
+$OCZJFLOW/bin/oczjflow plan list <org> [--status ready]
+$OCZJFLOW/bin/oczjflow plan ready <org> <plan-id>
+$OCZJFLOW/bin/oczjflow plan promote <org> <plan-id>
+$OCZJFLOW/bin/oczjflow plan link <org> <plan-id> specs/NNN-slug
+```
+
+A brief separates behaviour from implementation:
+
+- `## Spec Input` — user scenarios, functional requirements, success criteria.
+  This is the only section fed to `/speckit.specify`.
+- `## Technical Notes` — approach, dependencies, risks. This is fed to
+  `/speckit.plan`.
+
+`plan promote` resolves the SpecKit root (the org root for a repository layout
+with `.specify`; otherwise the target repository), requires `.specify` to exist,
+and prints the SpecKit sequence. It deliberately tells the agent **not** to pass
+`--number`: omitting it makes `create-new-feature.sh` allocate from the global
+maximum, avoiding duplicate `001-` spec numbers. `plan link` then records the
+spec directory and marks the plan `promoted`.
+
+Existing plans are adopted on touch; there is no bulk migration.
+
 ## Tests
 
 ```sh
