@@ -7,9 +7,7 @@
 
 # AGENTS.md — __ORG__ organization workspace
 
-This directory (`__ORG_ROOT__`) is the workspace root for local clones of the
-`__HOST__/__ORG__` repositories. It is not itself a git repository; each immediate
-subdirectory is a separate repository clone.
+__ORG_KIND_SECTION__
 
 ## Project Overview
 
@@ -35,14 +33,14 @@ Rules:
 - Each worktree MUST have a distinct branch; Git forbids checking out the same
   branch in two worktrees.
 - A worktree is not a new scope: use the repository's tab and run commands with
-  `git -C <worktree>`, never from a new tab.
+  `git -C <worktree>`, never from a new tab.__WORKTREE_EXTRA_BULLETS__
 
 ## Mandatory rule: use the `__SESSION__` Zellij session
 
 All shell commands that read or modify a project repository under this directory
 MUST run in the Zellij session named **`__SESSION__`** (fully qualified:
 `host:org`), in the tab whose name
-exactly matches the repository directory name.
+exactly matches the __TAB_MATCH_RULE__.
 
 Top-level work that does not belong to a single project repository — org-wide
 files and documentation, cross-repository coordination, or shared setup performed
@@ -55,10 +53,7 @@ Do not run project or org-level commands in another Zellij session (for example
 `organization` tab only for work that does not belong in a single repository
 tab, and never use a repository tab for org-wide work.
 
-When another `__ORG__` repository is cloned into this directory, add a tab named
-after the clone's directory name and add a row to the tables above (re-running
-`oczjflow init __HOST__/__ORG__` regenerates this file). The `organization` tab is the
-only tab whose name is not a repository directory.
+__TAB_MAINTENANCE__
 
 If the required tab does not exist, create it **before** executing any shell
 command for that scope. Do not create a duplicate tab when one already exists.
@@ -66,15 +61,14 @@ command for that scope. Do not create a duplicate tab when one already exists.
 __SESSION_TOKEN_SECTION__
 ## Procedure
 
-Set the tab name and root. For a project repository, the tab name is the first
-path component below this directory. For org-wide work, use the `organization`
+Set the tab name and root. For a project repository, the tab name is __TAB_NAME_RULE__. For org-wide work, use the `organization`
 tab rooted at this directory.
 
 ```sh
 SESSION=__SESSION__
 ORG=__ORG_ROOT__
 repo=__FIRST_REPO__                # repository directory / tab name
-root="$ORG/$repo"
+root="$ORG/$repo"__SLUG_DEF__
 
 # Or, for a worktree of a repository (same tab):
 # root=/wip/worktrees/__HOST__/__ORG__/<repo>-<role>
@@ -144,7 +138,7 @@ root="$ORG/$repo"
    # After the command finishes (or when the output reaches a unique marker):
    mkdir -p "$root/.opencode/tmp"
    zellij --session "$SESSION" action dump-screen -p "$pane" -f \
-     --path "$root/.opencode/tmp/zellij-pane-$repo.txt"
+     --path "$root/.opencode/tmp/zellij-pane-__DUMP_PATH_VAR__.txt"
    ```
 
    Use unique start/end markers when parsing output from `dump-screen`, for

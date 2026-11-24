@@ -7,16 +7,19 @@ codeberg.org, gitlab.com, gogs, ...) — next up: `o3de` on github.com.
 
 ## The workflow it encodes
 
-- Repositories are cloned under `/wip/src/<host>/<org>/<repo>` (e.g.
+- Repositories live under `/wip/src/<host>/<org>/<repo>` (e.g.
   `/wip/src/github.com/o3de/o3de`, `/wip/src/codeberg.org/<org>/<repo>`).
-  The org root is not itself a git repository.
+  Two layouts are supported: a plain org root whose immediate subdirectories are
+  independent clones, or an org root that is itself a git repository whose
+  repositories are submodules.
 - One zellij session per org, named with the fully qualified `<host>:<org>`
   (scp-style, e.g. `github.com:o3de`) so same-named orgs on different hosting
   services never collide — zellij forbids '/' in session names, so ':' is the
   separator; `oczjflow` requires `<host>/<org>` (slash form) to address an
   org whose name exists on multiple hosts.
 - Tab `organization` (rooted at the org root) for org-wide work; one tab per
-  repository clone, named after the clone directory and rooted at it.
+  repository, named after its path below the org root (`apps/Widget` in a
+  repository layout) and rooted at it.
 - Worktrees live outside the org root at `/wip/worktrees/<host>/<org>/` and are
   worked on from the repository's tab with `git -C <worktree>`.
 - Agents (opencode) discover the rules from an `AGENTS.md` at the org root;
@@ -65,11 +68,48 @@ under `/wip/src/github.com/...` resolves to `github.com` even when you meant
 to test a non-github org — always point `OCZJFLOW_SRC_ROOT` at a scratch tree
 in that case.
 
+### Organization layouts
+
+The layout is detected, not configured:
+
+| Layout | Detection | Repositories in scope |
+| --- | --- | --- |
+| plain | no `.git` at the org root, or it resolves to another repository | immediate subdirectories that contain `.git` |
+| repo | `git -C <org-root> rev-parse --show-toplevel` is the org root | parent index gitlinks (`git ls-files --stage`, mode `160000`) |
+
+In a repository layout every repository below the org root is a submodule
+recorded in the parent index. Plain clones are not supported there: a
+non-gitlink repository (for example a parked clone at `libs/widget-ui`) is out of
+scope, and `status` reports it as a stray. Nested submodules are not descended
+into — a gitlink inside a submodule belongs to that submodule.
+
+Uninitialized gitlinks are omitted from `repos` and from tab creation (zellij
+cannot root a tab in a missing directory) and reported by `status`; oczjflow
+never runs `git submodule update` itself.
+
+Naming:
+
+- Tab names are the repository path verbatim, so `apps/Widget` is a tab name.
+- Filesystem artifacts use a slug with `/` replaced by `--`: `apps--Widget`.
+  The rendered `AGENTS.md` defines `slug` in a repository layout and uses it for
+  `dump-screen` paths and worktree directory names.
+
+`.oczjflow-ignore` patterns are matched against the repository path relative to
+the org root, so `^SDL$` excludes only the top-level `SDL`, while `^libs/`
+excludes every repository below `libs/`.
+
+Tracked org-root files are never untracked automatically. In a repository
+layout, `init` writes `AGENTS.md` and `opencode.json` even when they are
+tracked, reports that the change will appear in `git status`, and keeps
+`.opencode/`, `.oczjflow-ignore`, `.oczjflow-github` and `AGENTS.md.bak-*` in
+`.git/info/exclude`.
+
 ### Excluding clones
 
 List exclusion patterns (one per line, `grep -E` syntax, matched against the
-directory name) in `<org-root>/.oczjflow-ignore`. Typical use: backup
-checkouts such as `o3de.orig.021122`:
+repository path relative to the org root; in a plain layout paths are directory
+names) in `<org-root>/.oczjflow-ignore`. Blank lines and `#` comments are
+skipped. Typical use: backup checkouts such as `o3de.orig.021122`:
 
 ```sh
 echo '\.orig\.' > /wip/src/github.com/o3de/.oczjflow-ignore
@@ -103,14 +143,21 @@ the generated AGENTS.md gains the token section and scaffold creates
 ### Worktrees and opencode
 
 opencode discovers worktrees **per project**, and a project's canonical directory
-must itself be a git repository. An org root is not a repository, so a session
-rooted at `/wip/src/<host>/<org>` sees no worktrees — `/worktrees` reflects the
-current session's project only. Worktree results are also cached: worktrees
-created or moved with plain `git worktree add|move` do not appear until the
-cache is refreshed.
+must itself be a git repository. In a plain layout the org root is not a
+repository, so a session rooted at `/wip/src/<host>/<org>` sees no worktrees —
+`/worktrees` reflects the current session's project only. In a repository layout
+the org root is itself a project, so its own worktrees are listed under
+`organization`, and each submodule is a separate project.
+
+Worktree directory names use the repository slug in a repository layout
+(`apps--Widget-<role>`). A submodule worktree changes the parent gitlink only
+after the change is committed in the submodule's main checkout and then in the
+parent; `git submodule update` in the parent does not move a worktree. Worktree
+results are also cached: worktrees created or moved with plain
+`git worktree add|move` do not appear until the cache is refreshed.
 
 ```sh
-# refresh and list the worktrees of every cloned repo in the org
+# refresh and list the worktrees of every repository in scope
 $OCZJFLOW/bin/oczjflow worktrees o3de
 ```
 
