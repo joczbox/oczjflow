@@ -580,6 +580,9 @@ grep -q "oczjflow init $AU" "$TMP/m-abs.log" \
 [[ $? -ne 0 ]] \
   && pass "m6: colon form is rejected" \
   || fail "m6: colon form was accepted"
+grep -q "use 'example.test/hint-org'" "$TMP/m-colon.log" \
+  && pass "m7: colon rejection suggests the slash form" \
+  || fail "m7: colon rejection does not suggest the slash form"
 
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then

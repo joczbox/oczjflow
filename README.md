@@ -56,6 +56,9 @@ $OCZJFLOW/bin/oczjflow scaffold o3de
   (`<src-root>/<host>/<org>`, for example `github.com`, `codeberg.org`,
   `gogs`, or a custom host directory); it must match exactly one or the command
   errors and lists the matches
+
+The zellij session name (`<host>:<org>`) is not an argument form; use
+`<host>/<org>` when addressing an org.
 - `<host>/<org>`, e.g. `codeberg.org/forgejo`
 - an absolute org-root path
 

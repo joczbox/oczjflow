@@ -89,6 +89,9 @@ resolve_org_root() {
     HOST=${arg%%/*}
     ORG_ROOT=$SRC_ROOT/$arg
   else
+    if [[ $arg == *:* ]]; then
+      die "org '$arg' looks like a session name; use '${arg/:/\/}' (host/org)"
+    fi
     # Bare org name: any immediate host root under SRC_ROOT. This is broader
     # than the well-known HOSTS list so custom host directories resolve too.
     for d in "$SRC_ROOT"/*/"$arg"; do
