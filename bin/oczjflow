@@ -14,6 +14,14 @@
 #   oczjflow repos <org>    List the clone directories considered in scope
 #   oczjflow scaffold <org> Create GitHub session scaffolding only (no AGENTS.md write)
 #   oczjflow worktrees <org>  Refresh + list opencode worktrees for each clone
+#   oczjflow plan <cmd>       Pre-spec plan briefs in <org-root>/.opencode/plans
+#
+# Plan commands:
+#   plan new <org> --target <repo|organization> --slug <slug> [--title <title>]
+#   plan list <org> [--status <status>]
+#   plan ready <org> <plan-id>
+#   plan promote <org> <plan-id>
+#   plan link <org> <plan-id> <spec-dir>
 #
 # Options:
 #   --github   Enable the GitHub token contract for a workspace whose clones are
@@ -686,6 +694,23 @@ cmd_status() {
     echo "WARNING: legacy worktree root /wip/worktrees/$ORG exists; the scheme is"
     echo "         /wip/worktrees/$HOST/$ORG — migrate worktrees with: git -C <worktree> worktree move <worktree> /wip/worktrees/$HOST/$ORG/<name>"
   fi
+  if [[ -d $ORG_ROOT/.opencode/plans ]]; then
+    local f s nd=0 nr=0 np=0 no=0 extra=""
+    for f in "$ORG_ROOT"/.opencode/plans/plan-*.md; do
+      [[ -e $f ]] || continue
+      s=$(plan_field "$f" status)
+      case $s in
+        draft) nd=$((nd + 1)) ;;
+        ready) nr=$((nr + 1)) ;;
+        promoted) np=$((np + 1)) ;;
+        *) no=$((no + 1)) ;;
+      esac
+    done
+    if (( no > 0 )); then extra=", $no other"; fi
+    if (( nd + nr + np + no > 0 )); then
+      echo "plans: $nd draft, $nr ready, $np promoted$extra"
+    fi
+  fi
   echo "repos in scope:"
   if [[ ${MODE:-plain} == repo ]]; then
     local tabs state notes
@@ -812,6 +837,314 @@ cmd_worktrees() {
   done < <(list_repos)
 }
 
+# --- plans: pre-spec staging in <org-root>/.opencode/plans -----------------
+# Plans are local working artifacts (never committed). Promotion targets a
+# SpecKit root and records the resulting spec directory; SpecKit owns the
+# committed spec and its implementation plan.
+
+plan_field() {
+  local file=$1 key=$2
+  awk -v k="$key" '
+    NR==1 && $0=="---" { fm=1; next }
+    fm && $0=="---" { exit }
+    fm && index($0, k":")==1 {
+      v=substr($0, length(k)+2)
+      sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v)
+      if (v ~ /^".*"$/) v=substr(v,2,length(v)-2)
+      print v; exit
+    }' "$file" 2>/dev/null
+}
+
+plan_set_field() {
+  local file=$1 key=$2 value=$3 tmp=$1.tmp.$$
+  awk -v k="$key" -v v="$value" '
+    BEGIN { fm=0; done=0 }
+    NR==1 && $0=="---" { fm=1; print; next }
+    fm && $0=="---" && !done { print k": " v; done=1; print; fm=0; next }
+    fm && index($0, k":")==1 && !done { print k": " v; done=1; next }
+    { print }' "$file" >"$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$file"
+}
+
+plan_id_of() {
+  local b=${1##*/}
+  b=${b#plan-}
+  printf '%s\n' "${b%%-*}"
+}
+
+plan_resolve() {
+  local root=$1 arg=$2 plans=$1/.opencode/plans
+  if [[ -f $arg ]]; then printf '%s\n' "$arg"; return 0; fi
+  arg=${arg#plan-}; arg=${arg%.md}
+  local matches=("$plans"/plan-"$arg"-*.md)
+  [[ -e ${matches[0]} ]] || die "plan not found: $2 (looked in $plans)"
+  [[ ${#matches[@]} -eq 1 ]] || die "ambiguous plan id: $2"
+  printf '%s\n' "${matches[0]}"
+}
+
+plan_next_id() {
+  local plans=$1 f b n max=0
+  for f in "$plans"/plan-[0-9][0-9][0-9][0-9]-*.md; do
+    [[ -e $f ]] || continue
+    b=${f##*/}; b=${b#plan-}; b=${b%%-*}
+    n=$((10#$b))
+    if (( n > max )); then max=$n; fi
+  done
+  printf '%04d\n' $((max + 1))
+}
+
+# True when a section has at least one line that is neither blank nor a
+# single-line HTML comment (the template's guidance comments do not count).
+plan_section_has_content() {
+  local file=$1 heading=$2
+  awk -v h="$heading" '
+    $0==h { f=1; next }
+    f && /^## / { exit }
+    f && $0 !~ /^[[:space:]]*$/ && $0 !~ /^[[:space:]]*#/ \
+      && $0 !~ /^[[:space:]]*<!--/ { found=1; exit }
+    END { exit !found }' "$file"
+}
+
+plan_new() {
+  local org="" target="" slug="" title=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --target) target=${2:-}; shift 2 ;;
+      --slug) slug=${2:-}; shift 2 ;;
+      --title) title=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] \
+    || die "usage: oczjflow plan new <org> --target <repo|organization> --slug <slug> [--title <title>]"
+  [[ -n $target ]] || die "missing --target"
+  [[ -n $slug ]] || die "missing --slug"
+  [[ $slug =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] \
+    || die "slug must be lowercase words separated by '-': $slug"
+  [[ $target != /* && $target != *..* ]] \
+    || die "target must be a path below the org root: $target"
+  resolve_org_root "$org"
+  if [[ $target == organization ]]; then
+    [[ -e $ORG_ROOT/.git ]] \
+      || die "target 'organization' requires the org root to be a git repository"
+  else
+    [[ -d $ORG_ROOT/$target ]] || die "target repository not found: $ORG_ROOT/$target"
+    [[ -e $ORG_ROOT/$target/.git ]] || die "target is not a git repository: $ORG_ROOT/$target"
+  fi
+  title=${title:-$slug}
+  local plans=$ORG_ROOT/.opencode/plans id file rendered attempts=0
+  mkdir -p "$plans"
+  while :; do
+    id=$(plan_next_id "$plans")
+    file=$plans/plan-$id-$slug.md
+    ( set -o noclobber; : >"$file" ) 2>/dev/null && break
+    attempts=$((attempts + 1))
+    (( attempts < 100 )) || die "cannot allocate a plan id in $plans"
+  done
+  rendered=$(<"$OCZJFLOW_ROOT/templates/plan.md.tmpl")
+  rendered=${rendered//__PLAN_ID__/$id}
+  rendered=${rendered//__SLUG__/$slug}
+  rendered=${rendered//__TARGET__/$target}
+  rendered=${rendered//__TITLE__/$title}
+  rendered=${rendered//__DATE__/$(date +%F)}
+  if ! printf '%s\n' "$rendered" >"$file"; then
+    rm -f "$file"
+    die "failed to render $file"
+  fi
+  echo "created $file"
+  echo "next: fill the brief, then: oczjflow plan ready $org $id"
+}
+
+plan_list() {
+  local org="" filter=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --status) filter=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow plan list <org> [--status <status>]"
+  resolve_org_root "$org"
+  local plans=$ORG_ROOT/.opencode/plans f id status target spec slug any=0
+  if [[ ! -d $plans ]]; then
+    echo "no plans ($plans does not exist)"
+    return 0
+  fi
+  printf '%-4s %-10s %-16s %-30s %s\n' ID STATUS TARGET SPEC SLUG
+  for f in "$plans"/plan-*.md; do
+    [[ -e $f ]] || continue
+    status=$(plan_field "$f" status)
+    if [[ -n $filter && $status != "$filter" ]]; then continue; fi
+    id=$(plan_field "$f" plan); [[ -n $id ]] || id=$(plan_id_of "$f")
+    target=$(plan_field "$f" target)
+    spec=$(plan_field "$f" spec); [[ $spec == null ]] && spec="-"
+    slug=$(plan_field "$f" slug)
+    printf '%-4s %-10s %-16s %-30s %s\n' "$id" "$status" "$target" "$spec" "$slug"
+    any=1
+  done
+  if (( any == 0 )); then
+    echo "no plans${filter:+ with status '$filter'}"
+  fi
+}
+
+plan_ready() {
+  local org="" idarg=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -*) die "unknown option: $1" ;;
+      *)
+        if [[ -z $org ]]; then org=$1
+        elif [[ -z $idarg ]]; then idarg=$1
+        else die "unexpected argument: $1"; fi
+        shift ;;
+    esac
+  done
+  [[ -n $org && -n $idarg ]] || die "usage: oczjflow plan ready <org> <plan-id>"
+  resolve_org_root "$org"
+  local file status missing=() msg
+  file=$(plan_resolve "$ORG_ROOT" "$idarg")
+  status=$(plan_field "$file" status)
+  case $status in
+    promoted|superseded|abandoned) die "plan $(plan_id_of "$file") is '$status'" ;;
+  esac
+  plan_section_has_content "$file" "## Objective" || missing+=("## Objective")
+  plan_section_has_content "$file" "## Spec Input" || missing+=("## Spec Input")
+  plan_section_has_content "$file" "## Technical Notes" || missing+=("## Technical Notes")
+  if ! plan_section_has_content "$file" "### User scenarios" \
+     && ! plan_section_has_content "$file" "### Functional requirements"; then
+    missing+=("### User scenarios or ### Functional requirements")
+  fi
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    msg=$(printf '%s, ' "${missing[@]}")
+    die "plan $(plan_id_of "$file") is incomplete: ${msg%, }"
+  fi
+  plan_set_field "$file" status ready
+  plan_set_field "$file" updated "$(date +%F)"
+  echo "plan $(plan_id_of "$file"): ready"
+}
+
+plan_promote() {
+  local org="" idarg=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -*) die "unknown option: $1" ;;
+      *)
+        if [[ -z $org ]]; then org=$1
+        elif [[ -z $idarg ]]; then idarg=$1
+        else die "unexpected argument: $1"; fi
+        shift ;;
+    esac
+  done
+  [[ -n $org && -n $idarg ]] || die "usage: oczjflow plan promote <org> <plan-id>"
+  resolve_org_root "$org"
+  local file id status target root rel
+  file=$(plan_resolve "$ORG_ROOT" "$idarg")
+  id=$(plan_id_of "$file")
+  status=$(plan_field "$file" status)
+  [[ $status == ready ]] \
+    || die "plan $id is '$status'; run: oczjflow plan ready $org $id"
+  target=$(plan_field "$file" target)
+  [[ -n $target && $target != null ]] || die "plan $id has no target"
+  if [[ $target == organization ]]; then
+    [[ -e $ORG_ROOT/.git ]] \
+      || die "target 'organization' requires the org root to be a git repository"
+    root=$ORG_ROOT
+  else
+    [[ -e $ORG_ROOT/$target/.git ]] || die "target repository not found: $ORG_ROOT/$target"
+    if [[ ${MODE:-plain} == repo && -d $ORG_ROOT/.specify ]]; then
+      root=$ORG_ROOT
+    else
+      root=$ORG_ROOT/$target
+    fi
+  fi
+  [[ -d $root/.specify ]] \
+    || die "no .specify in $root; install SpecKit there first (specify init)"
+  rel=.
+  [[ $root != "$ORG_ROOT" ]] && rel=${root#"$ORG_ROOT"/}
+  plan_set_field "$file" speckit_root "$rel"
+  plan_set_field "$file" updated "$(date +%F)"
+  cat <<EOF
+plan $id is ready to promote.
+
+SpecKit root: $root
+Plan brief:   $file
+
+Run, in order:
+  cd "$root"
+
+  # 1. Create the specification from the plan's "Spec Input" section only.
+  #    Do NOT pass --number: create-new-feature.sh uses the global maximum.
+  /speckit.specify <the "Spec Input" section of $file>
+
+  # 2. Generate the technical plan from the brief's technical notes.
+  /speckit.plan Technical notes: $file#technical-notes
+
+  # 3. Break the plan into tasks.
+  /speckit.tasks
+
+  # 4. Record the spec directory (relative to the SpecKit root).
+  oczjflow plan link $org $id specs/NNN-slug
+EOF
+}
+
+plan_link() {
+  local org="" idarg="" specdir=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -*) die "unknown option: $1" ;;
+      *)
+        if [[ -z $org ]]; then org=$1
+        elif [[ -z $idarg ]]; then idarg=$1
+        elif [[ -z $specdir ]]; then specdir=$1
+        else die "unexpected argument: $1"; fi
+        shift ;;
+    esac
+  done
+  [[ -n $org && -n $idarg && -n $specdir ]] \
+    || die "usage: oczjflow plan link <org> <plan-id> <spec-dir>"
+  resolve_org_root "$org"
+  local file rel root
+  file=$(plan_resolve "$ORG_ROOT" "$idarg")
+  rel=$(plan_field "$file" speckit_root)
+  [[ -n $rel && $rel != null ]] \
+    || die "plan $(plan_id_of "$file") has no speckit_root; run: oczjflow plan promote $org $idarg"
+  if [[ $rel == . ]]; then root=$ORG_ROOT; else root=$ORG_ROOT/$rel; fi
+  specdir=${specdir%/}
+  specdir=${specdir#"$root"/}
+  [[ -f $root/$specdir/spec.md ]] || die "no spec.md at $root/$specdir"
+  plan_set_field "$file" status promoted
+  plan_set_field "$file" spec "$specdir"
+  plan_set_field "$file" updated "$(date +%F)"
+  echo "plan $(plan_id_of "$file"): promoted -> $specdir"
+  [[ -f $root/$specdir/plan.md ]] \
+    || echo "next: run /speckit.plan in $root ($specdir/plan.md is missing)"
+}
+
+cmd_plan() {
+  local sub=${1:-}
+  if [[ $# -gt 0 ]]; then shift; fi
+  case $sub in
+    new)     plan_new "$@" ;;
+    list)    plan_list "$@" ;;
+    ready)   plan_ready "$@" ;;
+    promote) plan_promote "$@" ;;
+    link)    plan_link "$@" ;;
+    ""|-h|--help|help)
+      cat <<'EOF'
+usage: oczjflow plan <command> ...
+  new <org> --target <repo|organization> --slug <slug> [--title <title>]
+  list <org> [--status <status>]
+  ready <org> <plan-id>
+  promote <org> <plan-id>
+  link <org> <plan-id> <spec-dir>
+EOF
+      ;;
+    *) die "unknown plan command: $sub" ;;
+  esac
+}
+
 # Parse one <org> plus an optional --github flag.
 parse_org_args() {
   FORCE_GITHUB=0
@@ -835,5 +1168,6 @@ case ${1:-} in
   repos)  shift; parse_org_args "$@"; cmd_repos "$ARG_ORG" ;;
   scaffold) shift; parse_org_args "$@"; cmd_scaffold "$ARG_ORG" ;;
   worktrees) shift; parse_org_args "$@"; cmd_worktrees "$ARG_ORG" ;;
-  *) sed -n '2,20p' "$0"; exit 1 ;;
+  plan)   shift; cmd_plan "$@" ;;
+  *) sed -n '2,48p' "$0"; exit 1 ;;
 esac
