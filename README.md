@@ -52,11 +52,10 @@ $OCZJFLOW/bin/oczjflow scaffold o3de
 
 `<org>` is resolved in one of three ways:
 
-- a bare org name, searched under every configured host root
-  (`github.com`, `codeberg.org`, `gitlab.com`, `gogs`,
-  `src.fedoraproject.org` — extend the `HOSTS` list in `bin/oczjflow` to add
-  another hosting service); it must match exactly one host or the command
-  errors and asks you to disambiguate
+- a bare org name, searched under every host directory under the source root
+  (`<src-root>/<host>/<org>`, for example `github.com`, `codeberg.org`,
+  `gogs`, or a custom host directory); it must match exactly one or the command
+  errors and lists the matches
 - `<host>/<org>`, e.g. `codeberg.org/forgejo`
 - an absolute org-root path
 
