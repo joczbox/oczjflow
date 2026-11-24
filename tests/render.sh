@@ -232,6 +232,34 @@ grep -q 'up to date; .*preserved' <<<"$status_out" \
   && pass "j9: status reports region freshness with foreign content" \
   || fail "j9: status did not report region freshness"
 
+# hand-written guide that uf appended to must not be mistaken for a legacy render
+HW=$TMP/github.com/handwritten
+mkdir -p "$HW/repo-a/.git"
+cat >"$HW/AGENTS.md" <<'HWMD'
+# Guide
+
+Hand-written rules that must survive.
+
+## Convention Packs
+
+uf section.
+
+<!-- SPECKIT START -->
+plan
+<!-- SPECKIT END -->
+HWMD
+"$OCZJFLOW" init "$HW" >"$TMP/initj10.log" 2>&1
+grep -q 'ownership: foreign' "$TMP/initj10.log" \
+  && pass "j10: unproven prefix is treated as foreign, not legacy" \
+  || fail "j10: hand-written guide misclassified as legacy"
+if [[ $(grep -c 'Hand-written rules that must survive' "$HW/AGENTS.md") -eq 1 \
+   && $(grep -c 'uf section' "$HW/AGENTS.md") -eq 1 \
+   && $(grep -cF '<!-- BEGIN oczjflow -->' "$HW/AGENTS.md") -eq 1 ]]; then
+  pass "j11: hand-written prefix and uf block preserved"
+else
+  fail "j11: hand-written content lost"
+fi
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

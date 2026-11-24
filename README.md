@@ -153,9 +153,14 @@ Adoption on `init` (always backed up first, three newest backups kept):
 | Existing file | `ownership:` | Behaviour |
 | --- | --- | --- |
 | Has BEGIN/END markers | `region` | Replace the region, preserve prefix/suffix |
-| No markers, has oczjflow stamp or uf/Speckit blocks | `legacy` | Replace the old rendered content, keep foreign blocks as suffix |
-| No markers, no stamp, no known blocks | `foreign` | Preserve the whole file as a prefix and append the region |
+| No markers; prefix is provably oczjflow-generated (stamp or generated H1) | `legacy` | Replace the old rendered content, keep uf/Speckit blocks as suffix |
+| No markers; no proof the prefix is generated (for example a hand-written guide that `uf` appended to) | `foreign` | Preserve the whole file as a prefix and append the region |
 | Does not exist | `fresh` | Write the region |
+
+`legacy` discards everything before the first uf/Speckit block, so it requires
+proof that the prefix really is an oczjflow render. A hand-written `AGENTS.md`
+that merely contains a `## Convention Packs` section is therefore treated as
+`foreign` and kept intact.
 
 Do not hand-edit inside the markers; put project-specific content outside them
 (or in a separate file included by your agent tooling).
