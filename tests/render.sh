@@ -534,6 +534,53 @@ else
   fail "l11: unexpected file in the plans directory"
 fi
 
+# --- m. org resolution and remediation hints -----------------------------
+# bare name under a host directory that is not in HOSTS
+BU=$TMP/example.test/bare-org
+mkdir -p "$BU/repo-a/.git"
+"$OCZJFLOW" repos bare-org >"$TMP/m-bare.log" 2>&1
+grep -qx 'repo-a' "$TMP/m-bare.log" \
+  && pass "m1: bare name resolves under an unlisted host directory" \
+  || fail "m1: bare name did not resolve under example.test"
+
+# ambiguous bare name must list every match
+mkdir -p "$TMP/gogs/bare-org/repo-b/.git"
+m_out=$("$OCZJFLOW" status bare-org 2>&1); m_rc=$?
+if [[ $m_rc -ne 0 ]] && grep -q 'ambiguous' <<<"$m_out" \
+   && grep -q 'example.test/bare-org' <<<"$m_out" \
+   && grep -q 'gogs/bare-org' <<<"$m_out"; then
+  pass "m2: ambiguous bare name lists every match"
+else
+  fail "m2: ambiguity not reported correctly"
+fi
+
+# remediation hints use the resolvable slash form, not the session form
+HU=$TMP/example.test/hint-org
+mkdir -p "$HU/repo-a/.git"
+"$OCZJFLOW" status hint-org >"$TMP/m-hint.log" 2>&1
+grep -q 'oczjflow init example.test/hint-org' "$TMP/m-hint.log" \
+  && pass "m3: hint uses the slash form" \
+  || fail "m3: hint missing or uses the wrong form"
+if grep -q 'oczjflow init example.test:hint-org' "$TMP/m-hint.log"; then
+  fail "m4: hint still uses the session form"
+else
+  pass "m4: hint does not use the session form"
+fi
+
+# an org root outside a host directory is addressed by absolute path
+AU=$TMP/abs-org
+mkdir -p "$AU/repo-a/.git"
+"$OCZJFLOW" status "$AU" >"$TMP/m-abs.log" 2>&1
+grep -q "oczjflow init $AU" "$TMP/m-abs.log" \
+  && pass "m5: hint uses the absolute path when the host is unknown" \
+  || fail "m5: absolute-path hint missing"
+
+# the colon form is a session name, not an argument form
+"$OCZJFLOW" status example.test:hint-org >"$TMP/m-colon.log" 2>&1
+[[ $? -ne 0 ]] \
+  && pass "m6: colon form is rejected" \
+  || fail "m6: colon form was accepted"
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"
