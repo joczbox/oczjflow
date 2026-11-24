@@ -260,6 +260,102 @@ else
   fail "j11: hand-written content lost"
 fi
 
+# --- k. archetype B: org root is a repository of submodules ----------------
+B=$TMP/gogs/archetype-b
+mkdir -p "$B"
+git -C "$B" init -q -b main
+git -C "$B" config user.email t@example.com
+git -C "$B" config user.name T
+for p in apps/Widget libs/widget-core libs/widget-ui; do
+  mkdir -p "$B/$p"
+  git -C "$B/$p" init -q -b main
+  git -C "$B/$p" config user.email t@example.com
+  git -C "$B/$p" config user.name T
+  printf '%s\n' "$p" >"$B/$p/f"
+  git -C "$B/$p" add f
+  git -C "$B/$p" commit -qm init
+done
+iot=$(git -C "$B/apps/Widget" rev-parse HEAD)
+box=$(git -C "$B/libs/widget-core" rev-parse HEAD)
+git -C "$B" update-index --add --cacheinfo 160000,"$iot",apps/Widget
+git -C "$B" update-index --add --cacheinfo 160000,"$box",libs/widget-core
+git -C "$B" update-index --add --cacheinfo \
+  160000,1111111111111111111111111111111111111111,apps/Ghost
+printf '# Guide\n\nHand-written rules.\n\n## Convention Packs\n\nuf section.\n' >"$B/AGENTS.md"
+printf '{"worktree":{}}\n' >"$B/opencode.json"
+printf '^libs/widget-core$\n' >"$B/.oczjflow-ignore"
+printf 'parent\n' >"$B/README.md"
+git -C "$B" add README.md AGENTS.md opencode.json .oczjflow-ignore
+git -C "$B" commit -qm parent
+printf 'drift\n' >>"$B/apps/Widget/f"
+git -C "$B/apps/Widget" commit -qam drift
+
+"$OCZJFLOW" repos "$B" >"$TMP/b-repos.txt"
+grep -qx 'apps/Widget' "$TMP/b-repos.txt" \
+  && pass "k1: repo mode lists a nested gitlink path" \
+  || fail "k1: nested gitlink missing"
+if ! grep -qx 'libs/widget-core' "$TMP/b-repos.txt" \
+   && ! grep -qx 'apps/Ghost' "$TMP/b-repos.txt"; then
+  pass "k2: ignore matches the path; uninitialized gitlink omitted"
+else
+  fail "k2: ignored or uninitialized repo listed"
+fi
+
+"$OCZJFLOW" gen "$B" >"$TMP/b-gen.md"
+assert_contains "k3: repo mode says the org root is a repository" \
+  "is itself a git repository" "$TMP/b-gen.md"
+assert_contains "k4: nested tab name rendered verbatim" \
+  '| `apps/Widget` | `apps/Widget` |' "$TMP/b-gen.md"
+assert_contains "k5: repo-mode slug definition rendered" \
+  'slug=${repo//\//--}' "$TMP/b-gen.md"
+assert_contains "k6: dump-screen path uses the slug" \
+  'zellij-pane-$slug.txt' "$TMP/b-gen.md"
+
+"$OCZJFLOW" status "$B" >"$TMP/b-status.txt" 2>&1
+assert_contains "k7: status reports repo mode" 'mode: repo' "$TMP/b-status.txt"
+assert_contains "k8: status reports uninitialized gitlink" \
+  'apps/Ghost: uninitialized' "$TMP/b-status.txt"
+grep -q 'apps/Widget: .*different commit' "$TMP/b-status.txt" \
+  && pass "k9: status reports gitlink drift" \
+  || fail "k9: gitlink drift not reported"
+assert_contains "k10: status warns about a stray repository" \
+  'stray repository at libs/widget-ui' "$TMP/b-status.txt"
+assert_contains "k11: status reports tracked AGENTS.md" \
+  'tracked in parent: AGENTS.md' "$TMP/b-status.txt"
+
+"$OCZJFLOW" init "$B" >"$TMP/b-init1.log" 2>&1
+grep -q 'ownership: foreign' "$TMP/b-init1.log" \
+  && pass "k12: hand-written parent AGENTS.md preserved as foreign" \
+  || fail "k12: parent AGENTS.md not adopted as foreign"
+if [[ $(grep -c 'Hand-written rules' "$B/AGENTS.md") -eq 1 \
+   && $(grep -c 'uf section' "$B/AGENTS.md") -eq 1 \
+   && $(grep -cF '<!-- BEGIN oczjflow -->' "$B/AGENTS.md") -eq 1 ]]; then
+  pass "k13: repo-mode init preserves hand-written and uf content"
+else
+  fail "k13: repo-mode init lost content"
+fi
+grep -qF '.opencode/' "$B/.git/info/exclude" \
+  && pass "k14: local exclude scaffolded for repo mode" \
+  || fail "k14: local exclude missing"
+
+bhash=$(sha1sum "$B/AGENTS.md" | cut -d' ' -f1)
+"$OCZJFLOW" init "$B" >"$TMP/b-init2.log" 2>&1
+grep -q 'ownership: region' "$TMP/b-init2.log" \
+  && pass "k15: second repo-mode init replaces the region" \
+  || fail "k15: second init did not use region ownership"
+[[ $(sha1sum "$B/AGENTS.md" | cut -d' ' -f1) == "$bhash" ]] \
+  && pass "k16: repo-mode init is idempotent" \
+  || fail "k16: repo-mode init changed the file"
+
+# archetype A is unchanged: immediate clones, no repo-mode prose
+"$OCZJFLOW" repos "$GH_FIXTURE" >"$TMP/a-repos.txt"
+grep -qx 'repo-a' "$TMP/a-repos.txt" \
+  && pass "k17: plain mode still lists immediate clones" \
+  || fail "k17: plain-mode repo list regressed"
+"$OCZJFLOW" gen "$GH_FIXTURE" >"$TMP/a-gen.md"
+assert_not_contains "k18: plain mode has no repo-mode prose" \
+  "is itself a git repository" "$TMP/a-gen.md"
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

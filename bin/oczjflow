@@ -27,8 +27,16 @@
 #   - a bare "<org>", searched under every configured host root; must be unique
 #     (e.g. "o3de" → /wip/src/github.com/o3de)
 #
-# Clones may be excluded per-org via <org-root>/.oczjflow-ignore
-# (one grep -E pattern per line, matched against directory names).
+# Organization layouts:
+#   plain - the org root is a plain directory; each immediate subdirectory is an
+#           independent clone (the historical default).
+#   repo  - the org root is itself a git repository and every repository below
+#           it is a submodule recorded in that repository's index. Plain clones
+#           are not supported in this layout.
+#
+# Repositories may be excluded per-org via <org-root>/.oczjflow-ignore
+# (one grep -E pattern per line, matched against the repository path relative
+# to the org root; blank lines and '#' comments are skipped).
 
 set -euo pipefail
 
@@ -48,6 +56,19 @@ host_for_path() {
   else
     echo "${p%%/*}"
   fi
+}
+
+# Organization layout detection. 'repo' means ORG_ROOT is the top level of a
+# git repository; 'plain' is the historical directory-of-clones layout. A plain
+# org root that merely lives inside some other repository is not 'repo'.
+detect_mode() {
+  MODE=plain
+  [[ -e $ORG_ROOT/.git ]] || return 0
+  local top
+  top=$(git -C "$ORG_ROOT" rev-parse --show-toplevel 2>/dev/null) || return 0
+  [[ $(cd "$top" 2>/dev/null && pwd -P) == "$(cd "$ORG_ROOT" && pwd -P)" ]] || return 0
+  MODE=repo
+  return 0
 }
 
 resolve_org_root() {
@@ -79,21 +100,49 @@ use '<host>/<org>' to disambiguate" ;;
   # hosting services never collide. Zellij forbids '/' in session names,
   # so the host/org separator is ':' (scp-style).
   SESSION=$HOST:$ORG
+  detect_mode
 }
 
-# Repos in scope: immediate subdirectories that are git repositories, minus
-# any excluded by <org-root>/.oczjflow-ignore.
+# True when the relative repository path matches .oczjflow-ignore. Patterns are
+# grep -E regexes matched against the whole relative path, so '^fips$' matches
+# only the top-level submodule and '^libs/' matches every entry below libs/.
+# Blank lines and '#' comments are skipped. In plain mode paths have no '/', so
+# this is identical to the historical name matching.
+ignored_path() {
+  local path=$1 file=$ORG_ROOT/.oczjflow-ignore
+  [[ -f $file ]] || return 1
+  grep -Eqf <(grep -vE '^[[:space:]]*(#|$)' "$file") <<<"$path"
+}
+
+# Every gitlink recorded in the parent index, including uninitialized ones.
+list_gitlinks() {
+  git -C "$ORG_ROOT" ls-files --stage 2>/dev/null \
+    | awk '$1=="160000"{print $4}' | sort
+}
+
+# Repos in scope, as paths relative to the org root.
+#   repo mode: parent index gitlinks. Paths may contain '/' (apps/Widget); a
+#              gitlink inside a submodule belongs to that submodule and is not
+#              included. Uninitialized gitlinks are omitted (status reports
+#              them) because zellij cannot start a tab in a missing directory.
+#   plain mode: immediate subdirectories that are git repositories.
 list_repos() {
-  local d ignore_file=()
-  [[ -f $ORG_ROOT/.oczjflow-ignore ]] && ignore_file=("$ORG_ROOT/.oczjflow-ignore")
+  local path
+  if [[ ${MODE:-plain} == repo ]]; then
+    while IFS= read -r path; do
+      [[ -n $path ]] || continue
+      [[ -d $ORG_ROOT/$path ]] || continue
+      ignored_path "$path" && continue
+      printf '%s\n' "$path"
+    done < <(list_gitlinks)
+    return 0
+  fi
+  local d
   for d in "$ORG_ROOT"/*/; do
     d=${d%/}
     [[ -e $d/.git ]] || continue
     local name=${d##*/}
-    if [[ ${#ignore_file[@]} -gt 0 ]] \
-       && grep -Eqf "${ignore_file[0]}" <<<"$name"; then
-      continue
-    fi
+    ignored_path "$name" && continue
     printf '%s\n' "$name"
   done | sort
 }
@@ -132,20 +181,62 @@ enable_github_contract() {
 
 render() {
   local repos first_repo repo_table tab_table token_section="" token_template
+  local org_kind_section tab_maintenance worktree_extra="" slug_def=""
+  local tab_match_rule tab_name_rule dump_path_var='$repo'
   repos=$(list_repos)
   first_repo=$(head -n1 <<<"$repos")
   first_repo=${first_repo:-organization}
 
-  repo_table="Repositories currently cloned (each gets its own tab):"
+  if [[ ${MODE:-plain} == repo ]]; then
+    repo_table="Submodules of this organization repository (each gets its own tab):"
+  else
+    repo_table="Repositories currently cloned (each gets its own tab):"
+  fi
   tab_table="| Scope                          | Zellij tab      |
 | ------------------------------ | --------------- |
 | This directory / org-wide work | \`organization\`  |"
   while IFS= read -r repo; do
     [[ -n $repo ]] || continue
-    repo_table+=$'\n'"- \`$repo/\`"
-    tab_table+=$'\n'"| \`$repo/\`                      | \`$repo\`        |"
+    if [[ ${MODE:-plain} == repo ]]; then
+      repo_table+=$'\n'"- \`$repo\`"
+      tab_table+=$'\n'"| \`$repo\` | \`$repo\` |"
+    else
+      repo_table+=$'\n'"- \`$repo/\`"
+      tab_table+=$'\n'"| \`$repo/\`                      | \`$repo\`        |"
+    fi
   done <<<"$repos"
   tab_table+=$'\n'"| \`/wip/worktrees/$HOST/$ORG/*\` (worktrees) | the repository's tab |"
+
+  # Mode-specific prose. The plain values reproduce the historical template
+  # exactly, so archetype-A output stays byte-identical.
+  if [[ ${MODE:-plain} == repo ]]; then
+    org_kind_section="This directory (\`$ORG_ROOT\`) is itself a git repository for the
+\`$HOST/$ORG\` organization, and every repository below it is a submodule recorded
+in that repository's index. The parent repository's own files are edited in the
+\`organization\` tab."
+    tab_maintenance="Every repository below this directory is a submodule recorded in the parent
+index; re-running \`oczjflow init $HOST/$ORG\` (or \`oczjflow tabs\`) adds a tab for
+each gitlink. The \`organization\` tab is the parent repository checkout."
+    worktree_extra=$'\n'"- Repository paths may contain \`/\` (\`apps/Widget\`). In worktree directory names
+  and \`dump-screen\` paths, use the slug form with \`/\` replaced by \`--\`
+  (\`apps--Widget\`).
+- For a submodule, commit in the submodule checkout first, then commit the
+  updated gitlink in the parent repository."
+    slug_def=$'\n''slug=${repo//\//--}          # artifact-safe form of a nested repository path'
+    dump_path_var='$slug'
+    tab_match_rule='repository path (for example `apps/Widget`)'
+    tab_name_rule=$'the repository path relative to this directory\n(for example `apps/Widget`)'
+  else
+    org_kind_section="This directory (\`$ORG_ROOT\`) is the workspace root for local clones of the
+\`$HOST/$ORG\` repositories. It is not itself a git repository; each immediate
+subdirectory is a separate repository clone."
+    tab_maintenance="When another \`$ORG\` repository is cloned into this directory, add a tab named
+after the clone's directory name and add a row to the tables above (re-running
+\`oczjflow init $HOST/$ORG\` regenerates this file). The \`organization\` tab is the
+only tab whose name is not a repository directory."
+    tab_match_rule='repository directory name'
+    tab_name_rule=$'the first\npath component below this directory'
+  fi
 
   # The per-session token contract is GitHub-specific (or opted in per org).
   if github_contract_enabled; then
@@ -170,6 +261,13 @@ render() {
   rendered=${rendered//__ORG__/$ORG}
   rendered=${rendered//__SESSION__/$SESSION}
   rendered=${rendered//__FIRST_REPO__/$first_repo}
+  rendered=${rendered//__ORG_KIND_SECTION__/$org_kind_section}
+  rendered=${rendered//__TAB_MAINTENANCE__/$tab_maintenance}
+  rendered=${rendered//__WORKTREE_EXTRA_BULLETS__/$worktree_extra}
+  rendered=${rendered//__SLUG_DEF__/$slug_def}
+  rendered=${rendered//__DUMP_PATH_VAR__/$dump_path_var}
+  rendered=${rendered//__TAB_MATCH_RULE__/$tab_match_rule}
+  rendered=${rendered//__TAB_NAME_RULE__/$tab_name_rule}
   rendered=${rendered//__OCZJFLOW_VERSION__/$(oczjflow_version)}
   printf '%s\n' "$OCZJ_BEGIN"
   printf '%s\n' "$rendered" \
@@ -250,6 +348,10 @@ prune_backups() {
 # and never touches other opencode.json settings.
 ensure_worktree_config() {
   local file=$ORG_ROOT/opencode.json
+  if [[ ${MODE:-plain} == repo ]] \
+     && git -C "$ORG_ROOT" ls-files --error-unmatch -- opencode.json >/dev/null 2>&1; then
+    echo "note: opencode.json is tracked in the parent repository; changes appear in git status" >&2
+  fi
   local desired=/wip/worktrees/$HOST/$ORG
   local tmp=$file.tmp.$$
   if [[ ! -f $file ]]; then
@@ -358,6 +460,23 @@ compose_agents_file() {
   fi
 }
 
+# Keep local-only artifacts out of `git status` in repo mode. Tracked files are
+# deliberately not touched: excluding a tracked path has no effect, and init
+# must never stage a deletion. Uses the clone-local exclude, never .gitignore.
+ensure_local_excludes() {
+  [[ ${MODE:-plain} == repo ]] || return 0
+  local file entry
+  file=$(git -C "$ORG_ROOT" rev-parse --git-path info/exclude 2>/dev/null) || return 0
+  [[ $file == /* ]] || file=$ORG_ROOT/${file#./}
+  [[ -f $file ]] || return 0
+  for entry in '.opencode/' '.oczjflow-ignore' '.oczjflow-github' 'AGENTS.md.bak-*'; do
+    if ! grep -qxF -- "$entry" "$file"; then
+      printf '%s\n' "$entry" >>"$file"
+      echo "local exclude: added $entry to $file"
+    fi
+  done
+}
+
 cmd_init() {
   resolve_org_root "$1"
   [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
@@ -383,7 +502,12 @@ cmd_init() {
   rm -f "$tmp_region"
   mv "$tmp_target" "$target"
   echo "wrote $target (ownership: $ADOPTION)"
+  if [[ ${MODE:-plain} == repo ]] \
+     && git -C "$ORG_ROOT" ls-files --error-unmatch -- AGENTS.md >/dev/null 2>&1; then
+    echo "note: AGENTS.md is tracked in the parent repository; the change appears in git status"
+  fi
   list_repos | sed 's/^/  repo: /'
+  ensure_local_excludes
   scaffold_session_env
   ensure_worktree_config
 }
@@ -391,7 +515,7 @@ cmd_init() {
 cmd_tabs() {
   resolve_org_root "$1"
   local session=$SESSION repo
-  if zellij list-sessions -s | grep -qx "$session"; then
+  if zellij list-sessions -s | grep -qxF -- "$session"; then
     echo "session: $session (running)"
   else
     # Create the detached session with a layout so all tabs exist from birth:
@@ -432,14 +556,14 @@ cmd_tabs() {
   fi
   ensure_tab() {
     local name=$1 cwd=$2
-    if zellij --session "$session" action query-tab-names | grep -qx "$name"; then
+    if zellij --session "$session" action query-tab-names | grep -qxF -- "$name"; then
       echo "  tab exists: $name"
     else
       echo "  creating tab: $name (cwd $cwd)"
       zellij --session "$session" action new-tab \
         --name "$name" --cwd "$cwd" --no-focus >/dev/null
       sleep 0.3
-      if ! zellij --session "$session" action query-tab-names | grep -qx "$name"; then
+      if ! zellij --session "$session" action query-tab-names | grep -qxF -- "$name"; then
         echo "  WARNING: tab $name was NOT created — zellij ignores new-tab on" >&2
         echo "  detached sessions. Attach once (zellij attach $session) and" >&2
         echo "  re-run, or recreate: zellij delete-session -f $session && $0 tabs <org>" >&2
@@ -454,16 +578,73 @@ cmd_tabs() {
   done < <(list_repos)
 }
 
+# Comma-prefixed state suffix for one initialized submodule.
+gitlink_notes() {
+  local path=$1 idx head notes=""
+  idx=$(git -C "$ORG_ROOT" ls-files --stage -- "$path" \
+          | awk '$1=="160000"{print $2; exit}')
+  head=$(git -C "$ORG_ROOT/$path" rev-parse HEAD 2>/dev/null || true)
+  [[ -z $head ]] && notes+=", no HEAD"
+  [[ -n $head && -n $idx && $head != "$idx" ]] && notes+=", different commit"
+  git -C "$ORG_ROOT/$path" symbolic-ref -q HEAD >/dev/null 2>&1 \
+    || notes+=", detached HEAD"
+  if [[ -n $(git -C "$ORG_ROOT/$path" status --porcelain 2>/dev/null | head -1) ]]; then
+    notes+=", dirty"
+  fi
+  printf '%s' "$notes"
+}
+
+# Warn about repositories under the org root that the parent does not record as
+# submodules. Only untracked paths reported by git are inspected, and gitlink
+# subtrees are never descended into: a gitlink inside a submodule belongs to
+# that submodule and is not a stray of this org.
+warn_stray_repos() {
+  [[ ${MODE:-plain} == repo ]] || return 0
+  local entry status path sub
+  while IFS= read -r -d '' entry; do
+    status=${entry:0:2}
+    [[ $status == '??' ]] || continue
+    path=${entry:3}
+    path=${path%/}
+    [[ -n $path ]] || continue
+    if [[ -e $ORG_ROOT/$path/.git ]]; then
+      echo "  WARNING: stray repository at $path (not a submodule of the organization repository)"
+      continue
+    fi
+    [[ -d $ORG_ROOT/$path ]] || continue
+    for sub in "$ORG_ROOT/$path"/*/; do
+      [[ -e $sub/.git ]] || continue
+      echo "  WARNING: stray repository at ${sub#"$ORG_ROOT"/} (not a submodule of the organization repository)"
+    done
+  done < <(git -C "$ORG_ROOT" status --porcelain=v1 -z \
+             --untracked-files=normal 2>/dev/null)
+}
+
 cmd_status() {
   resolve_org_root "$1"
   local session=$SESSION repo
   echo "== org: $ORG ($ORG_ROOT)"
+  if [[ ${MODE:-plain} == repo ]]; then
+    local pstate=clean f
+    if [[ -n $(git -C "$ORG_ROOT" status --porcelain 2>/dev/null | head -1) ]]; then
+      pstate=dirty
+    fi
+    echo "mode: repo (organization repository; repositories are submodules)"
+    echo "parent: $(git -C "$ORG_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown) ($pstate)"
+    for f in AGENTS.md opencode.json; do
+      if git -C "$ORG_ROOT" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+        echo "tracked in parent: $f (generated changes appear in git status)"
+      fi
+    done
+  else
+    echo "mode: plain (directory of independent clones)"
+  fi
   if [[ -f $ORG_ROOT/AGENTS.md ]]; then
     local file=$ORG_ROOT/AGENTS.md total b e region rlines foreign stamp current
     total=$(wc -l <"$file")
     current=$(oczjflow_version)
-    b=$(grep -nF -- "$OCZJ_BEGIN" "$file" | head -1 | cut -d: -f1)
-    e=$(grep -nF -- "$OCZJ_END" "$file" | head -1 | cut -d: -f1)
+    b=$(grep -nF -- "$OCZJ_BEGIN" "$file" | head -1 | cut -d: -f1 || true)
+    e=$(grep -nF -- "$OCZJ_END" "$file" | head -1 | cut -d: -f1 || true)
     if [[ -n $b && -n $e && $e -gt $b ]]; then
       region=$(sed -n "$((b + 1)),$((e - 1))p" "$file")
       rlines=$(printf '%s\n' "$region" | wc -l)
@@ -489,14 +670,14 @@ cmd_status() {
   else
     echo "AGENTS.md: MISSING (run: oczjflow init $SESSION)"
   fi
-  if zellij list-sessions -s 2>/dev/null | grep -qx "$session"; then
+  if zellij list-sessions -s 2>/dev/null | grep -qxF -- "$session"; then
     echo "session: $session (running)"
   else
     echo "session: $session (absent — the AGENTS.md procedure recreates it on demand)"
   fi
   # Legacy bare-name session left over from before host-qualified renaming.
   if [[ $HOST != unknown-host ]] \
-     && zellij list-sessions -s 2>/dev/null | grep -qx "$ORG"; then
+     && zellij list-sessions -s 2>/dev/null | grep -qxF -- "$ORG"; then
     echo "WARNING: legacy session '$ORG' still exists; the current name is '$SESSION'."
     echo "         Remove it with: zellij delete-session -f $ORG"
   fi
@@ -506,15 +687,35 @@ cmd_status() {
     echo "         /wip/worktrees/$HOST/$ORG — migrate worktrees with: git -C <worktree> worktree move <worktree> /wip/worktrees/$HOST/$ORG/<name>"
   fi
   echo "repos in scope:"
-  while IFS= read -r repo; do
-    [[ -n $repo ]] || continue
-    local state="no tab"
-    if zellij --session "$session" action query-tab-names 2>/dev/null \
-       | grep -qx "$repo"; then
-      state="tab ok"
-    fi
-    echo "  $repo: $state"
-  done < <(list_repos)
+  if [[ ${MODE:-plain} == repo ]]; then
+    local tabs state notes
+    tabs=$(zellij --session "$session" action query-tab-names 2>/dev/null || true)
+    while IFS= read -r repo; do
+      [[ -n $repo ]] || continue
+      ignored_path "$repo" && continue
+      if [[ ! -d $ORG_ROOT/$repo ]]; then
+        echo "  $repo: uninitialized (run: git -C $ORG_ROOT submodule update --init -- $repo)"
+        continue
+      fi
+      state="no tab"
+      if grep -qxF -- "$repo" <<<"$tabs"; then
+        state="tab ok"
+      fi
+      notes=$(gitlink_notes "$repo")
+      echo "  $repo: $state$notes"
+    done < <(list_gitlinks)
+    warn_stray_repos
+  else
+    while IFS= read -r repo; do
+      [[ -n $repo ]] || continue
+      local state="no tab"
+      if zellij --session "$session" action query-tab-names 2>/dev/null \
+         | grep -qxF -- "$repo"; then
+        state="tab ok"
+      fi
+      echo "  $repo: $state"
+    done < <(list_repos)
+  fi
 
   if github_contract_enabled; then
     echo "github session env:"
@@ -568,38 +769,46 @@ cmd_repos() {
 cmd_scaffold() {
   resolve_org_root "$1"
   [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
+  ensure_local_excludes
   scaffold_session_env
   ensure_worktree_config
 }
 
-# Refresh and list the opencode worktree cache for every cloned repo.
-# Worktrees created or moved outside opencode are invisible until refreshed;
-# worktree discovery is per opencode project, and a project must be a git
-# repository (an org root is not, so org-rooted sessions see no worktrees).
+# Refresh and list the opencode worktree cache for one project path.
+refresh_worktrees() {
+  local label=$1 path=$2 projects=$3 pid
+  pid=$(jq -r --arg p "$path" '.[] | select(.canonical==$p) | .id' \
+          <<<"$projects" | head -1)
+  if [[ -z $pid || $pid == null ]]; then
+    echo "$label: no opencode project at $path (start a session there once)"
+    return 0
+  fi
+  if ! opencode api post /api/worktree/refresh \
+         --data "{\"projectID\":\"$pid\"}" >/dev/null 2>&1; then
+    echo "$label: refresh failed" >&2
+    return 0
+  fi
+  echo "$label:"
+  opencode api get "/api/worktree?projectID=$pid" 2>/dev/null \
+    | jq -r '.[] | "  \(.directory)\(if .strategy then " (" + .strategy + ")" else "" end)"'
+}
+
+# Refresh and list the opencode worktree cache for every repo in scope. In repo
+# mode the organization repository is itself a git project, so its own
+# worktrees are listed under the `organization` label.
 cmd_worktrees() {
   resolve_org_root "$1"
   command -v opencode >/dev/null || die "opencode CLI not found in PATH"
   command -v jq >/dev/null || die "jq not found in PATH"
-  local projects repo path pid
+  local projects repo
   projects=$(opencode api get /api/project 2>/dev/null) \
     || die "cannot query opencode projects (is the service running?)"
+  if [[ ${MODE:-plain} == repo ]]; then
+    refresh_worktrees organization "$ORG_ROOT" "$projects"
+  fi
   while IFS= read -r repo; do
     [[ -n $repo ]] || continue
-    path=$ORG_ROOT/$repo
-    pid=$(jq -r --arg p "$path" '.[] | select(.canonical==$p) | .id' \
-            <<<"$projects" | head -1)
-    if [[ -z $pid || $pid == null ]]; then
-      echo "$repo: no opencode project at $path (start a session there once)"
-      continue
-    fi
-    if ! opencode api post /api/worktree/refresh \
-           --data "{\"projectID\":\"$pid\"}" >/dev/null 2>&1; then
-      echo "$repo: refresh failed" >&2
-      continue
-    fi
-    echo "$repo:"
-    opencode api get "/api/worktree?projectID=$pid" 2>/dev/null \
-      | jq -r '.[] | "  \(.directory)\(if .strategy then " (" + .strategy + ")" else "" end)"'
+    refresh_worktrees "$repo" "$ORG_ROOT/$repo" "$projects"
   done < <(list_repos)
 }
 
