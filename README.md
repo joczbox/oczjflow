@@ -125,6 +125,46 @@ by opencode land in the same host-scoped scheme. The merge only applies when
 settings are preserved, and non-JSON (JSONC-with-comments) files are skipped
 with a warning.
 
+### AGENTS.md ownership
+
+`oczjflow init` owns a delimited region of the org-root `AGENTS.md`:
+
+```text
+<!-- BEGIN oczjflow -->
+...generated content...
+<!-- END oczjflow -->
+```
+
+It replaces **only** that region and preserves everything outside it. This
+coexists with tools that append to the same file:
+
+- **unbound-force (`uf init`)** appends a `## Convention Packs` section at EOF,
+  after the oczjflow region, and is idempotent by heading presence.
+- **SpecKit agent-context** owns its own delimited block
+  (`<!-- SPECKIT START -->` / `<!-- SPECKIT END -->`) and replaces that block in
+  place, also outside the oczjflow region.
+
+`uf init` -> `oczjflow init` -> `uf init` therefore leaves both tools' content
+intact. `oczjflow status` parses only the oczjflow region for staleness and
+reports how many lines outside the region are preserved.
+
+Adoption on `init` (always backed up first, three newest backups kept):
+
+| Existing file | `ownership:` | Behaviour |
+| --- | --- | --- |
+| Has BEGIN/END markers | `region` | Replace the region, preserve prefix/suffix |
+| No markers; prefix is provably oczjflow-generated (stamp or generated H1) | `legacy` | Replace the old rendered content, keep uf/Speckit blocks as suffix |
+| No markers; no proof the prefix is generated (for example a hand-written guide that `uf` appended to) | `foreign` | Preserve the whole file as a prefix and append the region |
+| Does not exist | `fresh` | Write the region |
+
+`legacy` discards everything before the first uf/Speckit block, so it requires
+proof that the prefix really is an oczjflow render. A hand-written `AGENTS.md`
+that merely contains a `## Convention Packs` section is therefore treated as
+`foreign` and kept intact.
+
+Do not hand-edit inside the markers; put project-specific content outside them
+(or in a separate file included by your agent tooling).
+
 ## Tests
 
 ```sh
