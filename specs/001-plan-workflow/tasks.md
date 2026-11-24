@@ -94,8 +94,8 @@ counts.
 - [x] T024 [P] Create `specs/001-plan-workflow/plan.md`
 - [x] T025 [P] Create `specs/001-plan-workflow/tasks.md`
 - [x] T026 Record the spec with `oczjflow plan link gogs/roddiekieley 0001 specs/001-plan-workflow`
-- [ ] T027 Merge `feat/submodule-org-root` into `main`
-- [ ] T028 Merge `feat/plan-workflow` into `main`
+- [x] T027 Merge `feat/submodule-org-root` into `main`
+- [x] T028 Merge `feat/plan-workflow` into `main`
 - [ ] T029 Push `main` (blocked: the github.com token lacks contents:write)
 
 ## Dependencies & Execution Order
