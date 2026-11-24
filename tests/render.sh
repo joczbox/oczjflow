@@ -214,6 +214,20 @@ else
   fail "j6: legacy adoption lost blocks"
 fi
 
+# j5b: classification must not depend on SIGPIPE timing
+j5_ok=1
+for _ in 1 2 3 4 5; do
+  cp "$TMP/legacy.md" "$A"
+  "$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj5b.log" 2>&1
+  if ! grep -q 'ownership: legacy' "$TMP/initj5b.log"; then
+    j5_ok=0
+    break
+  fi
+done
+[[ $j5_ok -eq 1 ]] \
+  && pass "j5b: legacy adoption is stable across repeated runs" \
+  || fail "j5b: legacy adoption flaked"
+
 # foreign-owned file without markers or stamp
 printf '# Hand-written rules\n\nCustom content.\n' >"$A"
 "$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj6.log" 2>&1
