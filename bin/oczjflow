@@ -15,6 +15,16 @@
 #   oczjflow scaffold <org> Create GitHub session scaffolding only (no AGENTS.md write)
 #   oczjflow worktrees <org>  Refresh + list opencode worktrees for each clone
 #   oczjflow plan <cmd>       Pre-spec plan briefs in <org-root>/.opencode/plans
+#   oczjflow kube <cmd>       Per-session pinned kubeconfigs
+#
+# Kube commands:
+#   kube pin <org> --context <ctx> [--profile <name>] [--source <kubeconfig>]
+#              [--server <url>] [--server-match <glob>] [--session <name>]
+#              [--set-default] [--force]
+#   kube adopt <org> [--profile <name>] [--force]
+#   kube list <org>
+#   kube status <org>
+#   kube check <org> [--profile <name>]
 #
 # Plan commands:
 #   plan new <org> --target <repo|organization> --slug <slug> [--title <title>]
@@ -313,14 +323,20 @@ cmd_gen() {
 # Create the workspace-local GitHub session scaffolding. Never writes a token:
 # the token file is the user's to create (mode 600, `GH_TOKEN=...`).
 scaffold_session_env() {
-  if ! github_contract_enabled; then
-    echo "session env: skipped (host $HOST is not github.com; pass --github to enable the token contract)"
-    return 0
-  fi
   local dir=$ORG_ROOT/.opencode
   local envf=$dir/session-env.sh
-  mkdir -p "$dir/ghconfig" "$dir/tmp"
-  chmod 700 "$dir/ghconfig" "$dir/tmp"
+  local want_github=0 want_kube=0
+  if github_contract_enabled; then want_github=1; fi
+  if [[ -d $(kube_dir) ]]; then want_kube=1; fi
+  if [[ $want_github == 0 && $want_kube == 0 ]]; then
+    echo "session env: skipped (no GitHub contract and no kube pin)"
+    return 0
+  fi
+
+  if [[ $want_github == 1 ]]; then
+    mkdir -p "$dir/ghconfig" "$dir/tmp"
+    chmod 700 "$dir/ghconfig" "$dir/tmp"
+  fi
 
   if [[ -e $envf ]]; then
     echo "session env: kept $envf"
@@ -331,14 +347,7 @@ scaffold_session_env() {
 # Per-org-session environment for the __ORG__ zellij workspace.
 # Source this in every tab of the `__ORG__` session:
 #   . __ORG_ROOT__/.opencode/session-env.sh
-# GH_TOKEN takes precedence over any global `gh auth login` on this machine.
 ORG=__ORG_ROOT__
-export GH_CONFIG_DIR="$ORG/.opencode/ghconfig"
-if [[ -f "$ORG/.opencode/tmp/gh.env" ]]; then
-  set -a
-  . "$ORG/.opencode/tmp/gh.env"
-  set +a
-fi
 ENV
     )
     sed -i -e "s|__ORG_ROOT__|$ORG_ROOT|g" -e "s|__ORG__|$ORG|g" "$envf"
@@ -346,12 +355,42 @@ ENV
     echo "session env: wrote $envf"
   fi
 
-  if [[ -f $dir/tmp/gh.env ]]; then
-    echo "session token: present ($dir/tmp/gh.env)"
-  else
-    echo "session token: MISSING — create it once with:"
-    echo "  ( umask 077; printf 'GH_TOKEN=%s\\n' '<token>' > $dir/tmp/gh.env )"
+  if [[ $want_github == 1 ]] && ! grep -q 'GH_CONFIG_DIR' "$envf"; then
+    cat >>"$envf" <<'ENV'
+# GH_TOKEN takes precedence over any global `gh auth login` on this machine.
+export GH_CONFIG_DIR="$ORG/.opencode/ghconfig"
+if [[ -f "$ORG/.opencode/tmp/gh.env" ]]; then
+  set -a
+  . "$ORG/.opencode/tmp/gh.env"
+  set +a
+fi
+ENV
   fi
+
+  if [[ $want_kube == 1 ]]; then
+    update_kube_env_block
+  fi
+
+  if [[ $want_github == 1 ]]; then
+    if [[ -f $dir/tmp/gh.env ]]; then
+      echo "session token: present ($dir/tmp/gh.env)"
+    else
+      echo "session token: MISSING — create it once with:"
+      echo "  ( umask 077; printf 'GH_TOKEN=%s\\n' '<token>' > $dir/tmp/gh.env )"
+    fi
+  fi
+}
+
+# Ensure the kube pin is represented in session-env and the check script,
+# without creating a pin. Called by init/scaffold.
+ensure_kube_scaffold() {
+  local dir
+  dir=$(kube_dir)
+  [[ -d $dir ]] || return 0
+  [[ -n $(kube_default_profile) ]] || return 0
+  write_kube_check_script
+  update_kube_env_block
+  update_kube_doc_block
 }
 
 # Keep the three newest AGENTS.md.bak-* backups, prune older ones.
@@ -533,6 +572,7 @@ cmd_init() {
   list_repos | sed 's/^/  repo: /'
   ensure_local_excludes
   scaffold_session_env
+  ensure_kube_scaffold
   ensure_worktree_config
 }
 
@@ -720,6 +760,10 @@ cmd_status() {
     echo "WARNING: legacy worktree root /wip/worktrees/$ORG exists; the scheme is"
     echo "         /wip/worktrees/$HOST/$ORG — migrate worktrees with: git -C <worktree> worktree move <worktree> /wip/worktrees/$HOST/$ORG/<name>"
   fi
+  if [[ -d $(kube_dir) ]]; then
+    echo "kube:"
+    kube_status_lines | sed 's/^/  /'
+  fi
   if [[ -d $ORG_ROOT/.opencode/plans ]]; then
     local f s nd=0 nr=0 np=0 no=0 extra=""
     for f in "$ORG_ROOT"/.opencode/plans/plan-*.md; do
@@ -822,6 +866,7 @@ cmd_scaffold() {
   [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
   ensure_local_excludes
   scaffold_session_env
+  ensure_kube_scaffold
   ensure_worktree_config
 }
 
@@ -1171,6 +1216,574 @@ EOF
   esac
 }
 
+# --- kube: per-session pinned kubeconfigs ---------------------------------
+# The host kubeconfig is shared, and its current-context is machine-global
+# mutable state. Each workspace pins a private, single-context kubeconfig and
+# exports KUBECONFIG from session-env.sh, so scripts, make, and nested shells
+# cannot drift to another cluster.
+KUBE_BEGIN='# BEGIN oczjflow-kube'
+KUBE_END='# END oczjflow-kube'
+KUBE_DOC_BEGIN='<!-- BEGIN oczjflow-kube -->'
+KUBE_DOC_END='<!-- END oczjflow-kube -->'
+KUBE_MARKER='# Managed by oczjflow kube pin'
+
+kube_dir() { printf '%s\n' "$ORG_ROOT/.opencode/kube"; }
+
+kube_profiles() {
+  local dir f b
+  dir=$(kube_dir)
+  for f in "$dir"/*.yaml; do
+    [[ -e $f ]] || continue
+    b=${f##*/}
+    printf '%s\n' "${b%.yaml}"
+  done | sort
+}
+
+kube_env_get() {
+  local file=$1 key=$2
+  [[ -f $file ]] || return 0
+  sed -n "s/^${key}=//p" "$file" | tail -n 1
+}
+
+kube_default_profile() {
+  local f
+  f=$(kube_dir)/default
+  [[ -f $f ]] && head -n 1 "$f"
+}
+
+# Replace or append a delimited block in a file. The block's inner content is
+# read from a file and inserted verbatim between the begin/end lines.
+update_block() {
+  local file=$1 begin=$2 end=$3 content=$4 mode tmp
+  mode=$(stat -c %a "$file" 2>/dev/null || echo 644)
+  tmp=$file.tmp.$$
+  awk -v b="$begin" -v e="$end" -v cf="$content" '
+    BEGIN {
+      content=""
+      while ((getline line < cf) > 0) content=content line ORS
+      close(cf)
+      done=0; skip=0
+    }
+    $0==b { print; if (!done) { printf "%s", content; done=1 } skip=1; next }
+    $0==e { skip=0; print; next }
+    skip { next }
+    { print }
+    END {
+      if (!done) { print b; printf "%s", content; print e }
+    }' "$file" >"$tmp" || { rm -f "$tmp"; return 1; }
+  chmod "$mode" "$tmp"
+  mv "$tmp" "$file"
+}
+
+kube_env_content() {
+  local dir out
+  dir=$(kube_dir)
+  out=$(cat <<'EOF'
+# Profile selection: explicit override, zellij session mapping, then default.
+_oczj_kube_dir="__KUBE_DIR__"
+_oczj_kube_profile="${OCZJFLOW_KUBE_PROFILE:-}"
+if [[ -z "$_oczj_kube_profile" && -n "${ZELLIJ_SESSION_NAME:-}" && -f "$_oczj_kube_dir/sessions/$ZELLIJ_SESSION_NAME" ]]; then
+  _oczj_kube_profile=$(<"$_oczj_kube_dir/sessions/$ZELLIJ_SESSION_NAME")
+fi
+if [[ -z "$_oczj_kube_profile" && -f "$_oczj_kube_dir/default" ]]; then
+  _oczj_kube_profile=$(<"$_oczj_kube_dir/default")
+fi
+if [[ -n "$_oczj_kube_profile" && -f "$_oczj_kube_dir/$_oczj_kube_profile.env" ]]; then
+  export OCZJFLOW_KUBE_PROFILE="$_oczj_kube_profile"
+  export KUBECONFIG="$_oczj_kube_dir/$_oczj_kube_profile.yaml"
+  set -a
+  . "$_oczj_kube_dir/$_oczj_kube_profile.env"
+  set +a
+fi
+unset _oczj_kube_dir _oczj_kube_profile
+EOF
+)
+  out=${out//__KUBE_DIR__/$dir}
+  printf '%s\n' "$out"
+}
+
+kube_doc_content() {
+  local dir def p ctx srv label
+  dir=$(kube_dir)
+  def=$(kube_default_profile)
+  printf '## Cluster access (pinned kubeconfig)\n\n'
+  printf 'This workspace pins a private, single-context kubeconfig. Do not use the\n'
+  printf 'shared `~/.kube/config`: its `current-context` is machine-global mutable\n'
+  printf 'state, so a `kubectl config use-context` anywhere on the host would\n'
+  printf 'repoint every session.\n\n'
+  printf '| Profile | Context | Server |\n| --- | --- | --- |\n'
+  for p in $(kube_profiles); do
+    ctx=$(kube_env_get "$dir/$p.env" OCZJFLOW_KUBE_CONTEXT)
+    srv=$(kube_env_get "$dir/$p.env" OCZJFLOW_KUBE_SERVER)
+    if [[ -z $srv ]]; then
+      srv=$(kube_env_get "$dir/$p.env" OCZJFLOW_KUBE_SERVER_MATCH)
+    fi
+    label=""
+    if [[ $p == "$def" ]]; then label=' (default)'; fi
+    printf '| `%s`%s | `%s` | `%s` |\n' "$p" "$label" "${ctx:-?}" "${srv:-?}"
+  done
+  printf '\nSelection order: `OCZJFLOW_KUBE_PROFILE`, then the\n'
+  printf '`ZELLIJ_SESSION_NAME` mapping, then `.opencode/kube/default`.\n\n'
+  printf 'Rules:\n\n'
+  printf -- '- Source `.opencode/session-env.sh` in every tab.\n'
+  printf -- '- Run `.opencode/scripts/check-kube-context.sh` before any mutating command.\n'
+  printf -- '- Never run `kubectl config use-context` in this workspace.\n'
+  printf -- '- The pinned kubeconfig is a credential: mode 600 in a 700 directory;\n'
+  printf '  never commit it or paste it into an issue, prompt, or log.\n'
+  printf -- '- Regenerate after a login with `oczjflow kube pin` (or `kube adopt`).\n'
+}
+
+kube_readme_content() {
+  cat <<'EOF'
+# Pinned kubeconfigs
+
+Each `<profile>.yaml` is a private, single-context kubeconfig extracted from
+the host configuration. `session-env.sh` exports `KUBECONFIG` to the profile
+selected by:
+
+1. `OCZJFLOW_KUBE_PROFILE`
+2. `.opencode/kube/sessions/$ZELLIJ_SESSION_NAME`
+3. `.opencode/kube/default`
+
+`<profile>.env` records the expected context and server; the generic check
+script validates them before mutating commands.
+
+```sh
+. .opencode/session-env.sh
+.opencode/scripts/check-kube-context.sh
+```
+
+The YAML files embed credentials. Keep the directory at mode 700 and the files
+at mode 600; never commit them or paste them into a prompt.
+
+Regenerate a profile after `oc login`:
+
+```sh
+oczjflow kube pin <org> --context <context> --profile <profile> --force
+# or, for an existing pin:
+kubectl config view --context <context> --minify --raw > .opencode/kube/<profile>.yaml
+```
+EOF
+}
+
+write_kube_readme() {
+  local dir
+  dir=$(kube_dir)
+  kube_readme_content >"$dir/README.md"
+  chmod 644 "$dir/README.md"
+}
+
+write_kube_check_script() {
+  local force=${1:-0}
+  local file=$ORG_ROOT/.opencode/scripts/check-kube-context.sh
+  mkdir -p "$(dirname "$file")"
+  if [[ -f $file ]] && ! grep -qF "$KUBE_MARKER" "$file" && [[ $force != 1 ]]; then
+    echo "kube: keeping existing $file (not managed by oczjflow; pass --force to replace)" >&2
+    return 0
+  fi
+  if [[ -f $file ]] && [[ $force == 1 ]] && ! grep -qF "$KUBE_MARKER" "$file"; then
+    cp -p "$file" "$file.bak-$(date +%Y%m%d-%H%M%S)"
+  fi
+  cat >"$file" <<'EOF'
+#!/usr/bin/env bash
+# Managed by oczjflow kube pin. Validates the pinned kubeconfig for this tab.
+set -euo pipefail
+
+fail() { echo "kube-context: $*" >&2; exit 1; }
+
+[[ -n ${KUBECONFIG:-} ]] || fail "KUBECONFIG is unset; source .opencode/session-env.sh in this tab"
+case "$KUBECONFIG" in
+  */.kube/config) fail "KUBECONFIG points at the shared ~/.kube/config" ;;
+esac
+[[ -f $KUBECONFIG ]] || fail "KUBECONFIG does not exist: $KUBECONFIG"
+mode=$(stat -c %a "$KUBECONFIG" 2>/dev/null || echo '?')
+[[ $mode =~ ^[46]00$ ]] || fail "KUBECONFIG mode is $mode; expected 600 (or 400)"
+want=${OCZJFLOW_KUBE_CONTEXT:-${OKD_CONTEXT:-}}
+[[ -n $want ]] || fail "OCZJFLOW_KUBE_CONTEXT is unset"
+count=$(kubectl --kubeconfig "$KUBECONFIG" config get-contexts -o name 2>/dev/null | wc -l)
+[[ $count -eq 1 ]] || fail "KUBECONFIG contains $count contexts; expected exactly one"
+got=$(kubectl --kubeconfig "$KUBECONFIG" config current-context 2>/dev/null || true)
+[[ $got == "$want" ]] || fail "current context is '${got:-none}', expected '$want'"
+server=$(kubectl --kubeconfig "$KUBECONFIG" config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)
+[[ -n $server ]] || fail "could not read the pinned server"
+if [[ -n ${OCZJFLOW_KUBE_SERVER:-} && $server != "$OCZJFLOW_KUBE_SERVER" ]]; then
+  fail "server is '$server', expected '$OCZJFLOW_KUBE_SERVER'"
+fi
+if [[ -n ${OCZJFLOW_KUBE_SERVER_MATCH:-} && $server != $OCZJFLOW_KUBE_SERVER_MATCH ]]; then
+  fail "server '$server' does not match '$OCZJFLOW_KUBE_SERVER_MATCH'"
+fi
+echo "kube-context: $got ($server)"
+EOF
+  chmod 755 "$file"
+}
+
+update_kube_env_block() {
+  local dir envf content
+  dir=$(kube_dir)
+  [[ -n $(kube_default_profile) ]] || return 0
+  envf=$ORG_ROOT/.opencode/session-env.sh
+  if [[ ! -f $envf ]]; then
+    (
+      umask 077
+      cat >"$envf" <<EOF
+# Per-org-session environment for the $ORG zellij workspace.
+# Source this in every tab of the $SESSION session.
+ORG=$ORG_ROOT
+EOF
+    )
+    chmod 600 "$envf"
+    echo "session env: wrote $envf"
+  fi
+  if ! grep -q '^ORG=' "$envf"; then
+    printf 'ORG=%s\n' "$ORG_ROOT" >>"$envf"
+  fi
+  content=$(mktemp)
+  kube_env_content >"$content"
+  update_block "$envf" "$KUBE_BEGIN" "$KUBE_END" "$content"
+  rm -f "$content"
+  chmod 600 "$envf"
+}
+
+update_kube_doc_block() {
+  local file content
+  [[ -n $(kube_default_profile) ]] || return 0
+  file=$ORG_ROOT/AGENTS.md
+  [[ -f $file ]] || return 0
+  if ! grep -qF "$KUBE_DOC_BEGIN" "$file" && grep -q '^## Cluster access' "$file"; then
+    echo "kube: keeping existing custom Cluster access section in $file" >&2
+    return 0
+  fi
+  content=$(mktemp)
+  kube_doc_content >"$content"
+  update_block "$file" "$KUBE_DOC_BEGIN" "$KUBE_DOC_END" "$content"
+  rm -f "$content"
+}
+
+kube_pin() {
+  local org="" context="" profile="default" source="" server="" match=""
+  local session="" set_default=0 force=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --context) context=${2:-}; shift 2 ;;
+      --profile) profile=${2:-}; shift 2 ;;
+      --source) source=${2:-}; shift 2 ;;
+      --server) server=${2:-}; shift 2 ;;
+      --server-match) match=${2:-}; shift 2 ;;
+      --session) session=${2:-}; shift 2 ;;
+      --set-default) set_default=1; shift ;;
+      --force) force=1; shift ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] \
+    || die "usage: oczjflow kube pin <org> --context <ctx> [--profile <name>] [--source <kubeconfig>] [--server <url>] [--server-match <glob>] [--session <name>] [--set-default] [--force]"
+  [[ -n $context ]] || die "missing --context"
+  [[ $profile =~ ^[a-z0-9][a-z0-9_-]*$ ]] \
+    || die "profile must match [a-z0-9][a-z0-9_-]*: $profile"
+  command -v kubectl >/dev/null || die "kubectl not found in PATH"
+  resolve_org_root "$org"
+
+  local kube_cmd=(kubectl)
+  if [[ -n $source ]]; then
+    [[ -f $source ]] || die "kubeconfig not found: $source"
+    kube_cmd=(env KUBECONFIG="$source" kubectl)
+  fi
+  "${kube_cmd[@]}" config get-contexts -o name 2>/dev/null | grep -qxF -- "$context" \
+    || die "context '$context' not found${source:+ in $source}"
+
+  local dir tmp
+  dir=$(kube_dir)
+  mkdir -p "$dir" "$ORG_ROOT/.opencode/tmp"
+  chmod 700 "$dir" "$ORG_ROOT/.opencode/tmp"
+  tmp=$(mktemp -d "$ORG_ROOT/.opencode/tmp/kube.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  (
+    umask 077
+    "${kube_cmd[@]}" config view --context "$context" --minify --raw >"$tmp/kubeconfig"
+  ) || die "failed to extract context '$context'"
+  [[ -s $tmp/kubeconfig ]] || die "extracted kubeconfig is empty"
+
+  local extracted=(env KUBECONFIG="$tmp/kubeconfig" kubectl)
+  local count got srv
+  count=$("${extracted[@]}" config get-contexts -o name 2>/dev/null | wc -l)
+  [[ $count -eq 1 ]] || die "extracted kubeconfig has $count contexts (expected 1)"
+  got=$("${extracted[@]}" config current-context 2>/dev/null || true)
+  [[ $got == "$context" ]] || die "extracted current-context is '${got:-none}'"
+  srv=$("${extracted[@]}" config view --minify \
+          -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)
+  [[ -n $srv ]] || die "could not read the extracted server"
+  if [[ -n $server && $srv != "$server" ]]; then
+    die "server is '$srv', expected '$server'"
+  fi
+  if [[ -n $match && $srv != $match ]]; then
+    die "server '$srv' does not match '$match'"
+  fi
+  # Default to the exact extracted server unless a match pattern was given.
+  if [[ -z $server && -z $match ]]; then
+    server=$srv
+  fi
+
+  local target=$dir/$profile.yaml envf=$dir/$profile.env
+  if [[ -e $target && $force != 1 ]]; then
+    die "$target exists; pass --force to replace"
+  fi
+  if [[ -e $target ]]; then
+    cp -p "$target" "$target.bak-$(date +%Y%m%d-%H%M%S)"
+  fi
+  install -m 600 "$tmp/kubeconfig" "$target"
+  (
+    umask 077
+    {
+      printf 'OCZJFLOW_KUBE_CONTEXT=%s\n' "$context"
+      if [[ -n $server ]]; then printf 'OCZJFLOW_KUBE_SERVER=%s\n' "$server"; fi
+      if [[ -n $match ]]; then printf 'OCZJFLOW_KUBE_SERVER_MATCH=%s\n' "$match"; fi
+      if [[ $profile == okd || $srv == *okd* ]]; then
+        printf 'OKD_CONTEXT=%s\n' "$context"
+      fi
+    } >"$envf"
+  )
+  chmod 600 "$envf"
+
+  if [[ $set_default == 1 || ! -f $dir/default || $profile == default ]]; then
+    ( umask 077; printf '%s\n' "$profile" >"$dir/default" )
+    chmod 600 "$dir/default"
+  fi
+  if [[ -n $session ]]; then
+    mkdir -p "$dir/sessions"
+    chmod 700 "$dir/sessions"
+    ( umask 077; printf '%s\n' "$profile" >"$dir/sessions/$session" )
+    chmod 600 "$dir/sessions/$session"
+  fi
+
+  write_kube_readme
+  write_kube_check_script "$force"
+  update_kube_env_block
+  update_kube_doc_block
+  rm -rf "$tmp"
+  trap - EXIT
+  echo "kube pin: profile '$profile' context '$context'"
+  echo "  kubeconfig: $target (mode 600)"
+  echo "  session-env: $ORG_ROOT/.opencode/session-env.sh"
+  echo "next: source .opencode/session-env.sh in each tab; run .opencode/scripts/check-kube-context.sh"
+}
+
+kube_adopt() {
+  local org="" profile="" force=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --profile) profile=${2:-}; shift 2 ;;
+      --force) force=1; shift ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow kube adopt <org> [--profile <name>] [--force]"
+  command -v kubectl >/dev/null || die "kubectl not found in PATH"
+  resolve_org_root "$org"
+  local dir
+  dir=$(kube_dir)
+  [[ -d $dir ]] || die "no kube pin found in $dir"
+  if [[ -z $profile ]]; then profile=$(kube_default_profile); fi
+  if [[ -z $profile ]]; then
+    local matches=("$dir"/*.yaml)
+    [[ -e ${matches[0]} ]] || die "no kubeconfig profiles found in $dir"
+    [[ ${#matches[@]} -eq 1 ]] || die "multiple profiles; pass --profile"
+    profile=${matches[0]##*/}
+    profile=${profile%.yaml}
+  fi
+  local target=$dir/$profile.yaml
+  [[ -f $target ]] || die "profile not found: $profile"
+
+  local context srv match
+  context=$(kube_env_get "$dir/$profile.env" OCZJFLOW_KUBE_CONTEXT)
+  if [[ -z $context ]]; then
+    context=$(KUBECONFIG="$target" kubectl config current-context 2>/dev/null || true)
+  fi
+  [[ -n $context ]] || die "cannot determine the context for $profile"
+  srv=$(kube_env_get "$dir/$profile.env" OCZJFLOW_KUBE_SERVER)
+  if [[ -z $srv ]]; then
+    srv=$(KUBECONFIG="$target" kubectl config view --minify \
+            -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)
+  fi
+  match=$(kube_env_get "$dir/$profile.env" OCZJFLOW_KUBE_SERVER_MATCH)
+
+  (
+    umask 077
+    {
+      printf 'OCZJFLOW_KUBE_CONTEXT=%s\n' "$context"
+      if [[ -n $srv ]]; then printf 'OCZJFLOW_KUBE_SERVER=%s\n' "$srv"; fi
+      if [[ -n $match ]]; then printf 'OCZJFLOW_KUBE_SERVER_MATCH=%s\n' "$match"; fi
+      if [[ $profile == okd || $srv == *okd* ]]; then
+        printf 'OKD_CONTEXT=%s\n' "$context"
+      fi
+    } >"$dir/$profile.env"
+  )
+  chmod 600 "$dir/$profile.env"
+  if [[ ! -f $dir/default ]]; then
+    ( umask 077; printf '%s\n' "$profile" >"$dir/default" )
+    chmod 600 "$dir/default"
+  fi
+  write_kube_readme
+  write_kube_check_script "$force"
+  update_kube_env_block
+  update_kube_doc_block
+  echo "kube adopt: profile '$profile' context '$context'"
+  echo "  kubeconfig: $target (mode $(stat -c %a "$target" 2>/dev/null || echo '?'))"
+}
+
+kube_list() {
+  local org=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow kube list <org>"
+  resolve_org_root "$org"
+  local dir def p ctx srv label
+  dir=$(kube_dir)
+  if [[ ! -d $dir ]]; then
+    echo "no kube pins ($dir)"
+    return 0
+  fi
+  def=$(kube_default_profile)
+  printf '%-12s %-8s %-32s %s\n' PROFILE DEFAULT CONTEXT SERVER
+  for p in $(kube_profiles); do
+    ctx=$(kube_env_get "$dir/$p.env" OCZJFLOW_KUBE_CONTEXT)
+    srv=$(kube_env_get "$dir/$p.env" OCZJFLOW_KUBE_SERVER)
+    if [[ -z $srv ]]; then srv=$(kube_env_get "$dir/$p.env" OCZJFLOW_KUBE_SERVER_MATCH); fi
+    label=no
+    if [[ $p == "$def" ]]; then label=yes; fi
+    printf '%-12s %-8s %-32s %s\n' "$p" "$label" "${ctx:-?}" "${srv:-?}"
+  done
+}
+
+kube_status_lines() {
+  local dir def p envf ctx srv mode count
+  dir=$(kube_dir)
+  [[ -d $dir ]] || return 0
+  def=$(kube_default_profile)
+  echo "profiles: $(kube_profiles | tr '\n' ' ')"
+  echo "default: ${def:-none}"
+  for p in $(kube_profiles); do
+    envf=$dir/$p.env
+    ctx=$(kube_env_get "$envf" OCZJFLOW_KUBE_CONTEXT)
+    srv=$(kube_env_get "$envf" OCZJFLOW_KUBE_SERVER)
+    if [[ -z $srv ]]; then srv=$(kube_env_get "$envf" OCZJFLOW_KUBE_SERVER_MATCH); fi
+    mode=$(stat -c %a "$dir/$p.yaml" 2>/dev/null || echo '?')
+    if command -v kubectl >/dev/null; then
+      count=$(kubectl --kubeconfig "$dir/$p.yaml" config get-contexts -o name 2>/dev/null | wc -l)
+    else
+      count=unknown
+    fi
+    echo "  $p: context=${ctx:-?} server=${srv:-?} mode=$mode contexts=$count"
+    if [[ $mode != 600 && $mode != 400 ]]; then
+      echo "  WARNING: $p.yaml mode is $mode (expected 600)"
+    fi
+    if [[ $count != unknown && $count -ne 1 ]]; then
+      echo "  WARNING: $p.yaml has $count contexts (expected 1)"
+    fi
+    if [[ -z $ctx ]]; then
+      echo "  WARNING: $p.env has no OCZJFLOW_KUBE_CONTEXT"
+    fi
+  done
+  if [[ -d $dir/sessions ]]; then
+    local f
+    for f in "$dir"/sessions/*; do
+      [[ -e $f ]] || continue
+      p=$(<"$f")
+      echo "  session $(basename "$f") -> $p"
+      if [[ ! -f $dir/$p.yaml ]]; then
+        echo "  WARNING: session maps to missing profile $p"
+      fi
+    done
+  fi
+  if grep -qF "$KUBE_BEGIN" "$ORG_ROOT/.opencode/session-env.sh" 2>/dev/null; then
+    echo "session-env: managed block present"
+  else
+    echo "session-env: managed block MISSING (run: oczjflow kube adopt $ORG_ARG)"
+  fi
+  if [[ -f $ORG_ROOT/.opencode/scripts/check-kube-context.sh ]]; then
+    echo "check script: present"
+  else
+    echo "check script: MISSING"
+  fi
+}
+
+kube_status() {
+  local org=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow kube status <org>"
+  resolve_org_root "$org"
+  if [[ ! -d $(kube_dir) ]]; then
+    echo "no kube pins ($(kube_dir))"
+    return 0
+  fi
+  kube_status_lines
+}
+
+kube_check() {
+  local org="" profile=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --profile) profile=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow kube check <org> [--profile <name>]"
+  resolve_org_root "$org"
+  local dir
+  dir=$(kube_dir)
+  if [[ -z $profile ]]; then profile=$(kube_default_profile); fi
+  [[ -n $profile ]] || die "no default kube profile; pass --profile"
+  [[ -f $dir/$profile.yaml ]] || die "profile kubeconfig missing: $dir/$profile.yaml"
+  [[ -f $dir/$profile.env ]] || die "profile env missing: $dir/$profile.env"
+  if [[ ! -x $ORG_ROOT/.opencode/scripts/check-kube-context.sh ]]; then
+    write_kube_check_script
+  fi
+  (
+    set -a
+    . "$dir/$profile.env"
+    set +a
+    export KUBECONFIG="$dir/$profile.yaml"
+    export OCZJFLOW_KUBE_PROFILE="$profile"
+    exec "$ORG_ROOT/.opencode/scripts/check-kube-context.sh"
+  )
+}
+
+cmd_kube() {
+  local sub=${1:-}
+  if [[ $# -gt 0 ]]; then shift; fi
+  case $sub in
+    pin)    kube_pin "$@" ;;
+    adopt)  kube_adopt "$@" ;;
+    list)   kube_list "$@" ;;
+    status) kube_status "$@" ;;
+    check)  kube_check "$@" ;;
+    ""|-h|--help|help)
+      cat <<'EOF'
+usage: oczjflow kube <command> ...
+  pin <org> --context <ctx> [--profile <name>] [--source <kubeconfig>]
+             [--server <url>] [--server-match <glob>] [--session <name>]
+             [--set-default] [--force]
+  adopt <org> [--profile <name>] [--force]
+  list <org>
+  status <org>
+  check <org> [--profile <name>]
+EOF
+      ;;
+    *) die "unknown kube command: $sub" ;;
+  esac
+}
+
 # Parse one <org> plus an optional --github flag.
 parse_org_args() {
   FORCE_GITHUB=0
@@ -1195,5 +1808,6 @@ case ${1:-} in
   scaffold) shift; parse_org_args "$@"; cmd_scaffold "$ARG_ORG" ;;
   worktrees) shift; parse_org_args "$@"; cmd_worktrees "$ARG_ORG" ;;
   plan)   shift; cmd_plan "$@" ;;
+  kube)   shift; cmd_kube "$@" ;;
   *) sed -n '2,48p' "$0"; exit 1 ;;
 esac
