@@ -598,6 +598,119 @@ grep -q "use 'example.test/hint-org'" "$TMP/m-colon.log" \
   && pass "m7: colon rejection suggests the slash form" \
   || fail "m7: colon rejection does not suggest the slash form"
 
+# --- n. pinned kubeconfigs ------------------------------------------------
+if ! command -v kubectl >/dev/null 2>&1; then
+  pass "n0: kubectl unavailable; kube tests skipped"
+else
+  KL=$TMP/kube-lab
+  KO=$KL/gogs/kube-org
+  mkdir -p "$KO/repo-a/.git"
+  cat >"$KL/source.yaml" <<'KUBE'
+apiVersion: v1
+kind: Config
+clusters:
+- name: c1
+  cluster: {server: "https://api.example.test:6443"}
+- name: c2
+  cluster: {server: "https://other.example.test:6443"}
+contexts:
+- name: "ctx/one"
+  context: {cluster: c1, user: u1}
+- name: "ctx/two"
+  context: {cluster: c2, user: u1}
+current-context: "ctx/one"
+users:
+- name: u1
+  user: {token: fake-token}
+KUBE
+  printf '<!-- BEGIN oczjflow -->\n# AGENTS.md — kube-org organization workspace\n<!-- END oczjflow -->\n\n## Custom section\n\nkeep me\n' >"$KO/AGENTS.md"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context ctx/one --profile one \
+    --source "$KL/source.yaml" --server-match 'https://api.example.test:*' \
+    --session gogs:kube-org --set-default >"$TMP/kube-pin.log" 2>&1
+  if [[ -f $KO/.opencode/kube/one.yaml && -f $KO/.opencode/kube/one.env \
+     && -f $KO/.opencode/kube/default && -f $KO/.opencode/scripts/check-kube-context.sh ]]; then
+    pass "n1: kube pin creates profile, env, default and check script"
+  else
+    fail "n1: kube pin output incomplete"
+  fi
+  if [[ $(stat -c %a "$KO/.opencode/kube") == 700 \
+     && $(stat -c %a "$KO/.opencode/kube/one.yaml") == 600 ]]; then
+    pass "n2: kube directory 700 and kubeconfig 600"
+  else
+    fail "n2: kube permissions wrong"
+  fi
+  [[ $(kubectl --kubeconfig "$KO/.opencode/kube/one.yaml" config get-contexts -o name | wc -l) -eq 1 ]] \
+    && pass "n3: pinned kubeconfig has exactly one context" \
+    || fail "n3: pinned kubeconfig is not single-context"
+
+  kube_out=$(env ZELLIJ_SESSION_NAME=gogs:kube-org bash -c '
+    . "$0/.opencode/session-env.sh"
+    printf "%s %s\n" "${KUBECONFIG##*/}" "$OCZJFLOW_KUBE_CONTEXT"
+  ' "$KO")
+  [[ $kube_out == "one.yaml ctx/one" ]] \
+    && pass "n4: session mapping exports the pinned profile" \
+    || fail "n4: session mapping did not select the profile"
+  env ZELLIJ_SESSION_NAME=gogs:kube-org bash -c '
+    . "$0/.opencode/session-env.sh"
+    "$0/.opencode/scripts/check-kube-context.sh"
+  ' "$KO" >/dev/null 2>&1 \
+    && pass "n5: check script accepts the pinned context" \
+    || fail "n5: check script rejected the pinned context"
+
+  env -u KUBECONFIG bash -c '"$0/.opencode/scripts/check-kube-context.sh"' "$KO" >/dev/null 2>&1
+  [[ $? -ne 0 ]] && pass "n6: check rejects an unset KUBECONFIG" || fail "n6: unset KUBECONFIG accepted"
+  env KUBECONFIG="$KO/.opencode/kube/one.yaml" OCZJFLOW_KUBE_CONTEXT=bogus \
+    bash -c '"$0/.opencode/scripts/check-kube-context.sh"' "$KO" >/dev/null 2>&1
+  [[ $? -ne 0 ]] && pass "n7: check rejects a mismatched context" || fail "n7: mismatched context accepted"
+  cp "$KO/.opencode/kube/one.yaml" "$KO/.opencode/kube/bad.yaml"
+  chmod 644 "$KO/.opencode/kube/bad.yaml"
+  env KUBECONFIG="$KO/.opencode/kube/bad.yaml" OCZJFLOW_KUBE_CONTEXT=ctx/one \
+    bash -c '"$0/.opencode/scripts/check-kube-context.sh"' "$KO" >/dev/null 2>&1
+  [[ $? -ne 0 ]] && pass "n8: check rejects an open kubeconfig mode" || fail "n8: mode 644 accepted"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context ctx/one --profile one \
+    --source "$KL/source.yaml" >/dev/null 2>&1
+  [[ $? -ne 0 ]] && pass "n9: kube pin refuses to overwrite without --force" \
+    || fail "n9: kube pin overwrote an existing profile"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context ctx/two --profile two \
+    --source "$KL/source.yaml" --server 'https://other.example.test:6443' \
+    --session gogs:other >/dev/null 2>&1
+  kube_out=$(env ZELLIJ_SESSION_NAME=gogs:other bash -c '
+    . "$0/.opencode/session-env.sh"
+    printf "%s %s\n" "${KUBECONFIG##*/}" "$OCZJFLOW_KUBE_CONTEXT"
+  ' "$KO")
+  [[ $kube_out == "two.yaml ctx/two" ]] \
+    && pass "n10: a second session maps to a second profile" \
+    || fail "n10: second session mapping failed"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube list "$KO" >"$TMP/kube-list.log" 2>&1
+  grep -q 'one.*ctx/one' "$TMP/kube-list.log" \
+    && pass "n11: kube list shows the profile context" \
+    || fail "n11: kube list missing the profile"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" status "$KO" >"$TMP/kube-status.log" 2>&1
+  grep -q '^kube:' "$TMP/kube-status.log" \
+    && pass "n12: status reports the kube section" \
+    || fail "n12: status kube section missing"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" init "$KO" >/dev/null 2>&1
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" init "$KO" >/dev/null 2>&1
+  if [[ $(grep -c 'BEGIN oczjflow-kube' "$KO/AGENTS.md") -eq 1 \
+     && $(grep -c 'keep me' "$KO/AGENTS.md") -eq 1 ]]; then
+    pass "n13: kube doc block survives repeated init exactly once"
+  else
+    fail "n13: kube doc block duplicated or lost"
+  fi
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context ctx/one --profile okd \
+    --source "$KL/source.yaml" --force >/dev/null 2>&1
+  grep -q '^OKD_CONTEXT=ctx/one$' "$KO/.opencode/kube/okd.env" \
+    && pass "n14: OKD profile exports the legacy context alias" \
+    || fail "n14: OKD_CONTEXT alias missing"
+fi
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

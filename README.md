@@ -174,6 +174,71 @@ by opencode land in the same host-scoped scheme. The merge only applies when
 settings are preserved, and non-JSON (JSONC-with-comments) files are skipped
 with a warning.
 
+### Cluster access (pinned kubeconfig)
+
+`~/.kube/config` is shared, and its `current-context` is machine-global mutable
+state: one `kubectl config use-context` anywhere repoints every session. For any
+workspace that talks to a cluster, pin a private, single-context kubeconfig and
+export `KUBECONFIG` from `session-env.sh`; this is what `make`, scripts, and
+nested shells honour, unlike a `--context` flag.
+
+```sh
+$OCZJFLOW/bin/oczjflow kube pin <org> --context <context> \
+  [--profile <name>] [--source <kubeconfig>] [--server <url>] \
+  [--server-match <glob>] [--session <name>] [--set-default] [--force]
+
+$OCZJFLOW/bin/oczjflow kube adopt <org> [--profile <name>] [--force]
+$OCZJFLOW/bin/oczjflow kube list <org>
+$OCZJFLOW/bin/oczjflow kube status <org>
+$OCZJFLOW/bin/oczjflow kube check <org> [--profile <name>]
+```
+
+Files, all local under the org root:
+
+```text
+.opencode/kube/<profile>.yaml      # 600; exactly one context
+.opencode/kube/<profile>.env       # expected context and server
+.opencode/kube/default             # default profile
+.opencode/kube/sessions/<session>  # zellij session -> profile
+.opencode/scripts/check-kube-context.sh
+.opencode/session-env.sh           # managed BEGIN/END oczjflow-kube block
+```
+
+Profile selection is: `OCZJFLOW_KUBE_PROFILE`, then the
+`ZELLIJ_SESSION_NAME` mapping, then `default`. This allows two sessions of the
+same org to use different clusters.
+
+The generic check script enforces five things before a mutating command:
+
+1. `KUBECONFIG` is set and is not the shared `~/.kube/config`
+2. the file has no group/other permissions (600 or 400)
+3. the file contains exactly one context
+4. `current-context` matches `OCZJFLOW_KUBE_CONTEXT`
+5. the server matches `OCZJFLOW_KUBE_SERVER` or
+   `OCZJFLOW_KUBE_SERVER_MATCH`
+
+Examples:
+
+```sh
+# OKD (stable server)
+oczjflow kube pin github.com/joczbox \
+  --context 'default/example-cluster:6443/cluster-admin' \
+  --profile okd --session github.com:joczbox --set-default
+
+# kind (dynamic localhost port, so match the host:port shape)
+oczjflow kube pin github.com/example-org \
+  --context kind-example-repo --profile kind \
+  --server-match 'https://127.0.0.1:*' \
+  --session github.com:example-org --set-default
+```
+
+The kubeconfigs embed credentials. Keep the directory at 700 and the files at
+600; never commit them or paste them into an issue or prompt. `kube pin` never
+touches `~/.kube/config`.
+
+`kube pin` also maintains a `<!-- BEGIN oczjflow-kube -->` section **outside**
+the oczjflow-owned AGENTS.md region, so `init` preserves it.
+
 ### AGENTS.md ownership
 
 `oczjflow init` owns a delimited region of the org-root `AGENTS.md`:
