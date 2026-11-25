@@ -228,6 +228,22 @@ done
   && pass "j5b: legacy adoption is stable across repeated runs" \
   || fail "j5b: legacy adoption flaked"
 
+# pre-stamp generated render (generated H1, no stamp, no markers) must be
+# replaced as legacy, not preserved as foreign and duplicated
+PG=$TMP/github.com/prestamp
+mkdir -p "$PG/repo-a/.git"
+printf '# AGENTS.md — prestamp organization workspace\n\nOld render marker.\n' >"$PG/AGENTS.md"
+"$OCZJFLOW" init "$PG" >"$TMP/initj12.log" 2>&1
+grep -q 'ownership: legacy' "$TMP/initj12.log" \
+  && pass "j12: pre-stamp generated render adopted as legacy" \
+  || fail "j12: pre-stamp generated render misclassified"
+if [[ $(grep -c '^# AGENTS.md .* organization workspace$' "$PG/AGENTS.md") -eq 1 \
+   && $(grep -c 'Old render marker' "$PG/AGENTS.md") -eq 0 ]]; then
+  pass "j13: pre-stamp render replaced without duplication"
+else
+  fail "j13: pre-stamp render duplicated or not replaced"
+fi
+
 # foreign-owned file without markers or stamp
 printf '# Hand-written rules\n\nCustom content.\n' >"$A"
 "$OCZJFLOW" init "$GH_FIXTURE" >"$TMP/initj6.log" 2>&1

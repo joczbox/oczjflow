@@ -515,6 +515,11 @@ compose_agents_file() {
     else
       tail -n +"$split" "$existing"
     fi
+  elif prefix_is_generated "$(wc -l <"$existing")" "$existing"; then
+    # Generated render from a pre-stamp version: replace it rather than
+    # preserving it as foreign content and duplicating the workflow text.
+    ADOPTION=legacy
+    cat "$region_file"
   else
     ADOPTION=foreign
     cat "$existing"
