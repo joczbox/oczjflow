@@ -96,9 +96,14 @@ resolve_org_root() {
     ORG_ROOT=$arg
     HOST=$(host_for_path "$ORG_ROOT")
   elif [[ $arg == */* ]]; then
-    HOST=${arg%%/*}
-    ORG_ROOT=$SRC_ROOT/$arg
+    local h=${arg%%/*} o=${arg#*/}
+    [[ -n $h && -n $o && $h != *..* && $o != *..* && $o != */* ]] \
+      || die "invalid org path: $arg (use '<host>/<org>')"
+    HOST=$h
+    ORG_ROOT=$SRC_ROOT/$h/$o
   else
+    [[ $arg != *..* && $arg != . && $arg != .. ]] \
+      || die "invalid org name: $arg"
     if [[ $arg == *:* ]]; then
       die "org '$arg' looks like a session name; use '${arg/:/\/}' (host/org)"
     fi
@@ -413,7 +418,8 @@ ensure_worktree_config() {
     echo "note: opencode.json is tracked in the parent repository; changes appear in git status" >&2
   fi
   local desired=/wip/worktrees/$HOST/$ORG
-  local tmp=$file.tmp.$$
+  local tmp mode
+  mode=$(stat -c %a "$file" 2>/dev/null || echo 644)
   if [[ ! -f $file ]]; then
     printf '{\n  "$schema": "https://opencode.ai/config.json",\n  "worktree": {\n    "directory": "%s"\n  }\n}\n' \
       "$desired" >"$file"
@@ -434,6 +440,11 @@ ensure_worktree_config() {
     echo "opencode config: keeping existing worktree.directory=$current (wanted $desired)" >&2
     return 0
   fi
+  tmp=$(mktemp "$file.tmp.XXXXXX") || {
+    echo "opencode config: cannot create a temporary file for $file" >&2
+    return 0
+  }
+  chmod "$mode" "$tmp" 2>/dev/null || true
   if jq --arg d "$desired" '.worktree = ((.worktree // {}) + {directory: $d})' \
        "$file" >"$tmp"; then
     mv "$tmp" "$file"
@@ -556,11 +567,17 @@ cmd_init() {
     prune_backups
   fi
   # Render the region, then merge it into the existing file, and only move the
-  # result into place once both steps succeeded.
-  local tmp_region=$target.region.$$
-  local tmp_target=$target.tmp.$$
-  if ! render >"$tmp_region"; then
+  # result into place once both steps succeeded. Temporary names come from
+  # mktemp so a pre-created symlink cannot redirect the write.
+  local tmp_region tmp_target target_mode
+  target_mode=$(stat -c %a "$target" 2>/dev/null || echo 644)
+  tmp_region=$(mktemp "$target.region.XXXXXX") || die "cannot create a temporary file for $target"
+  tmp_target=$(mktemp "$target.tmp.XXXXXX") || {
     rm -f "$tmp_region"
+    die "cannot create a temporary file for $target"
+  }
+  if ! render >"$tmp_region"; then
+    rm -f "$tmp_region" "$tmp_target"
     die "render failed; $target left unchanged"
   fi
   if ! compose_agents_file "$target" "$tmp_region" >"$tmp_target"; then
@@ -568,6 +585,7 @@ cmd_init() {
     die "merge failed; $target left unchanged"
   fi
   rm -f "$tmp_region"
+  chmod "$target_mode" "$tmp_target" 2>/dev/null || true
   mv "$tmp_target" "$target"
   echo "wrote $target (ownership: $ADOPTION)"
   if [[ ${MODE:-plain} == repo ]] \
@@ -579,6 +597,16 @@ cmd_init() {
   scaffold_session_env
   ensure_kube_scaffold
   ensure_worktree_config
+}
+
+# Escape a value for a KDL quoted string (tab names and cwd paths).
+kdl_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  printf '%s' "$s"
 }
 
 cmd_tabs() {
@@ -609,12 +637,12 @@ cmd_tabs() {
       echo '        }'
       echo '    }'
       echo "    tab name=\"organization\" focus=true {"
-      echo "        pane cwd=\"$ORG_ROOT\""
+      echo "        pane cwd=\"$(kdl_escape "$ORG_ROOT")\""
       echo '    }'
       while IFS= read -r repo; do
         [[ -n $repo ]] || continue
-        echo "    tab name=\"$repo\" {"
-        echo "        pane cwd=\"$ORG_ROOT/$repo\""
+        echo "    tab name=\"$(kdl_escape "$repo")\" {"
+        echo "        pane cwd=\"$(kdl_escape "$ORG_ROOT/$repo")\""
         echo '    }'
       done < <(list_repos)
       echo '}'
@@ -840,7 +868,7 @@ cmd_status() {
       local tok tok_mode
       tok_mode=$(stat -c %a "$dir/tmp/gh.env" 2>/dev/null || echo '?')
       tok=$(awk '/^GH_TOKEN=/{ sub(/^GH_TOKEN=/, ""); print; exit }' "$dir/tmp/gh.env")
-      echo "  token file: present (mode $tok_mode, length ${#tok})"
+      echo "  token file: present (mode $tok_mode)"
       [[ $tok_mode != 600 ]] && {
         echo "  WARNING: token file mode is $tok_mode, should be 600"
         echo "           fix with: chmod 600 $dir/tmp/gh.env"
@@ -932,7 +960,10 @@ plan_field() {
 }
 
 plan_set_field() {
-  local file=$1 key=$2 value=$3 tmp=$1.tmp.$$
+  local file=$1 key=$2 value=$3 tmp mode
+  mode=$(stat -c %a "$file" 2>/dev/null || echo 644)
+  tmp=$(mktemp "$file.tmp.XXXXXX") || return 1
+  chmod "$mode" "$tmp" 2>/dev/null || true
   awk -v k="$key" -v v="$value" '
     BEGIN { fm=0; done=0 }
     NR==1 && $0=="---" { fm=1; print; next }
@@ -1261,7 +1292,7 @@ kube_default_profile() {
 update_block() {
   local file=$1 begin=$2 end=$3 content=$4 mode tmp
   mode=$(stat -c %a "$file" 2>/dev/null || echo 644)
-  tmp=$file.tmp.$$
+  tmp=$(mktemp "$file.tmp.XXXXXX") || return 1
   awk -v b="$begin" -v e="$end" -v cf="$content" '
     BEGIN {
       content=""
@@ -1486,6 +1517,10 @@ kube_pin() {
   [[ -n $context ]] || die "missing --context"
   [[ $profile =~ ^[a-z0-9][a-z0-9_-]*$ ]] \
     || die "profile must match [a-z0-9][a-z0-9_-]*: $profile"
+  if [[ -n $session ]]; then
+    [[ $session =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] \
+      || die "session must match [A-Za-z0-9][A-Za-z0-9._:-]*: $session"
+  fi
   command -v kubectl >/dev/null || die "kubectl not found in PATH"
   resolve_org_root "$org"
 
@@ -1540,11 +1575,11 @@ kube_pin() {
   (
     umask 077
     {
-      printf 'OCZJFLOW_KUBE_CONTEXT=%s\n' "$context"
-      if [[ -n $server ]]; then printf 'OCZJFLOW_KUBE_SERVER=%s\n' "$server"; fi
-      if [[ -n $match ]]; then printf 'OCZJFLOW_KUBE_SERVER_MATCH=%s\n' "$match"; fi
+      printf 'OCZJFLOW_KUBE_CONTEXT=%q\n' "$context"
+      if [[ -n $server ]]; then printf 'OCZJFLOW_KUBE_SERVER=%q\n' "$server"; fi
+      if [[ -n $match ]]; then printf 'OCZJFLOW_KUBE_SERVER_MATCH=%q\n' "$match"; fi
       if [[ $profile == okd || $srv == *okd* ]]; then
-        printf 'OKD_CONTEXT=%s\n' "$context"
+        printf 'OKD_CONTEXT=%q\n' "$context"
       fi
     } >"$envf"
   )
@@ -1599,6 +1634,8 @@ kube_adopt() {
   fi
   local target=$dir/$profile.yaml
   [[ -f $target ]] || die "profile not found: $profile"
+  [[ $profile =~ ^[a-z0-9][a-z0-9_-]*$ ]] \
+    || die "invalid profile name: $profile"
 
   local context srv match
   context=$(kube_env_get "$dir/$profile.env" OCZJFLOW_KUBE_CONTEXT)
@@ -1616,11 +1653,11 @@ kube_adopt() {
   (
     umask 077
     {
-      printf 'OCZJFLOW_KUBE_CONTEXT=%s\n' "$context"
-      if [[ -n $srv ]]; then printf 'OCZJFLOW_KUBE_SERVER=%s\n' "$srv"; fi
-      if [[ -n $match ]]; then printf 'OCZJFLOW_KUBE_SERVER_MATCH=%s\n' "$match"; fi
+      printf 'OCZJFLOW_KUBE_CONTEXT=%q\n' "$context"
+      if [[ -n $srv ]]; then printf 'OCZJFLOW_KUBE_SERVER=%q\n' "$srv"; fi
+      if [[ -n $match ]]; then printf 'OCZJFLOW_KUBE_SERVER_MATCH=%q\n' "$match"; fi
       if [[ $profile == okd || $srv == *okd* ]]; then
-        printf 'OKD_CONTEXT=%s\n' "$context"
+        printf 'OKD_CONTEXT=%q\n' "$context"
       fi
     } >"$dir/$profile.env"
   )

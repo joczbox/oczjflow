@@ -614,6 +614,11 @@ grep -q "use 'example.test/hint-org'" "$TMP/m-colon.log" \
   && pass "m7: colon rejection suggests the slash form" \
   || fail "m7: colon rejection does not suggest the slash form"
 
+"$OCZJFLOW" status '../../etc' >"$TMP/m-path.log" 2>&1
+[[ $? -ne 0 ]] && grep -q 'invalid org path' "$TMP/m-path.log" \
+  && pass "m8: slash-form path traversal is rejected" \
+  || fail "m8: slash-form path traversal was accepted"
+
 # --- n. pinned kubeconfigs ------------------------------------------------
 if ! command -v kubectl >/dev/null 2>&1; then
   pass "n0: kubectl unavailable; kube tests skipped"
@@ -621,7 +626,7 @@ else
   KL=$TMP/kube-lab
   KO=$KL/gogs/kube-org
   mkdir -p "$KO/repo-a/.git"
-  cat >"$KL/source.yaml" <<'KUBE'
+  cat >"$KL/source.yaml" <<KUBE
 apiVersion: v1
 kind: Config
 clusters:
@@ -634,6 +639,10 @@ contexts:
   context: {cluster: c1, user: u1}
 - name: "ctx/two"
   context: {cluster: c2, user: u1}
+- name: "ctx with space"
+  context: {cluster: c1, user: u1}
+- name: "ctx;touch $TMP/kube-injected"
+  context: {cluster: c1, user: u1}
 current-context: "ctx/one"
 users:
 - name: u1
@@ -725,6 +734,38 @@ KUBE
   grep -q '^OKD_CONTEXT=ctx/one$' "$KO/.opencode/kube/okd.env" \
     && pass "n14: OKD profile exports the legacy context alias" \
     || fail "n14: OKD_CONTEXT alias missing"
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context ctx/one --profile one \
+    --source "$KL/source.yaml" --session '../../pwned' >/dev/null 2>&1
+  if [[ $? -ne 0 && ! -e "$KO/.opencode/pwned" ]]; then
+    pass "n15: kube pin rejects a traversal session name"
+  else
+    fail "n15: session traversal was accepted or wrote a file"
+  fi
+
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context 'ctx with space' \
+    --profile space --source "$KL/source.yaml" >/dev/null 2>&1
+  space_out=$(env -u ZELLIJ_SESSION_NAME OCZJFLOW_KUBE_PROFILE=space bash -c '
+    . "$0/.opencode/session-env.sh"
+    printf "%s" "$OCZJFLOW_KUBE_CONTEXT"
+  ' "$KO")
+  [[ $space_out == 'ctx with space' ]] \
+    && pass "n16: a context containing spaces survives session-env" \
+    || fail "n16: space-containing context was not shell-safe"
+
+  INJ="$TMP/kube-injected"
+  rm -f "$INJ"
+  OCZJFLOW_SRC_ROOT=$KL "$OCZJFLOW" kube pin "$KO" --context "ctx;touch $INJ" \
+    --profile inject --source "$KL/source.yaml" >/dev/null 2>&1
+  inj_out=$(env -u ZELLIJ_SESSION_NAME OCZJFLOW_KUBE_PROFILE=inject bash -c '
+    . "$0/.opencode/session-env.sh"
+    printf "%s" "$OCZJFLOW_KUBE_CONTEXT"
+  ' "$KO")
+  if [[ $inj_out == "ctx;touch $INJ" && ! -e $INJ ]]; then
+    pass "n17: context values cannot inject shell commands"
+  else
+    fail "n17: context value was not shell-safe"
+  fi
 fi
 
 echo "---"
