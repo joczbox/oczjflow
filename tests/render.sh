@@ -167,7 +167,7 @@ cat >>"$A" <<'FOREIGN'
 ## Convention Packs
 
 This repository uses convention packs scaffolded by
-unbound-force.
+example-tool.
 
 <!-- SPECKIT START -->
 For additional context, read the current plan

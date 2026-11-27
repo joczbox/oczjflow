@@ -1,19 +1,19 @@
 # oczjflow — org-centric zellij workflow
 
-Generalizes the per-organization zellij + opencode workflow used for
-`github.com/unbound-force` and `github.com/example-org` so it can be
+Generalizes the per-organization zellij + opencode workflow so it can be
 applied to any organization on any git hosting service (github.com,
-codeberg.org, gitlab.com, gogs, ...) — next up: `o3de` on github.com.
+codeberg.org, gitlab.com, gogs, ...).
 
 ## The workflow it encodes
 
 - Repositories live under `/wip/src/<host>/<org>/<repo>` (e.g.
-  `/wip/src/github.com/o3de/o3de`, `/wip/src/codeberg.org/<org>/<repo>`).
+  `/wip/src/github.com/example-org/example-repo`,
+  `/wip/src/codeberg.org/<org>/<repo>`).
   Two layouts are supported: a plain org root whose immediate subdirectories are
   independent clones, or an org root that is itself a git repository whose
   repositories are submodules.
 - One zellij session per org, named with the fully qualified `<host>:<org>`
-  (scp-style, e.g. `github.com:o3de`) so same-named orgs on different hosting
+  (scp-style, e.g. `github.com:example-org`) so same-named orgs on different hosting
   services never collide — zellij forbids '/' in session names, so ':' is the
   separator; `oczjflow` requires `<host>/<org>` (slash form) to address an
   org whose name exists on multiple hosts.
@@ -34,20 +34,20 @@ codeberg.org, gitlab.com, gogs, ...) — next up: `o3de` on github.com.
 export OCZJFLOW=/path/to/oczjflow
 
 # Preview the rendered AGENTS.md for an org (no files written)
-$OCZJFLOW/bin/oczjflow gen o3de
+$OCZJFLOW/bin/oczjflow gen example-org
 
 # Install/refresh AGENTS.md at the org root (backs up any existing one)
-$OCZJFLOW/bin/oczjflow init o3de
+$OCZJFLOW/bin/oczjflow init example-org
 
 # Ensure the zellij session exists and every repo tab is present
-$OCZJFLOW/bin/oczjflow tabs o3de
+$OCZJFLOW/bin/oczjflow tabs example-org
 
 # Drift report: session/tab/AGENTS.md vs the clones on disk
-$OCZJFLOW/bin/oczjflow status o3de
+$OCZJFLOW/bin/oczjflow status example-org
 
 # GitHub session scaffolding only (no AGENTS.md write) — for orgs whose
 # AGENTS.md is hand-written rather than oczjflow-generated
-$OCZJFLOW/bin/oczjflow scaffold o3de
+$OCZJFLOW/bin/oczjflow scaffold example-org
 ```
 
 `<org>` is resolved in one of three ways:
@@ -111,10 +111,10 @@ tracked, reports that the change will appear in `git status`, and keeps
 List exclusion patterns (one per line, `grep -E` syntax, matched against the
 repository path relative to the org root; in a plain layout paths are directory
 names) in `<org-root>/.oczjflow-ignore`. Blank lines and `#` comments are
-skipped. Typical use: backup checkouts such as `o3de.orig.021122`:
+skipped. Typical use: backup checkouts such as `example-org.orig.021122`:
 
 ```sh
-echo '\.orig\.' > /wip/src/github.com/o3de/.oczjflow-ignore
+echo '\.orig\.' > /wip/src/github.com/example-org/.oczjflow-ignore
 ```
 
 ### Per-session GitHub token
@@ -160,7 +160,7 @@ results are also cached: worktrees created or moved with plain
 
 ```sh
 # refresh and list the worktrees of every repository in scope
-$OCZJFLOW/bin/oczjflow worktrees o3de
+$OCZJFLOW/bin/oczjflow worktrees example-org
 ```
 
 Run it after `git worktree add`, `git worktree move`, or `git worktree remove`.
@@ -221,15 +221,15 @@ Examples:
 
 ```sh
 # OKD (stable server)
-oczjflow kube pin github.com/joczbox \
-  --context 'default/example-cluster:6443/cluster-admin' \
-  --profile okd --session github.com:joczbox --set-default
+oczjflow kube pin <host>/<org> \
+  --context '<okd-context>' \
+  --profile okd --session '<host>:<org>' --set-default
 
 # kind (dynamic localhost port, so match the host:port shape)
-oczjflow kube pin github.com/example-org \
-  --context kind-example-repo --profile kind \
+oczjflow kube pin <host>/<org> \
+  --context '<kind-context>' --profile kind \
   --server-match 'https://127.0.0.1:*' \
-  --session github.com:example-org --set-default
+  --session '<host>:<org>' --set-default
 ```
 
 The kubeconfigs embed credentials. Keep the directory at 700 and the files at
@@ -252,8 +252,9 @@ the oczjflow-owned AGENTS.md region, so `init` preserves it.
 It replaces **only** that region and preserves everything outside it. This
 coexists with tools that append to the same file:
 
-- **unbound-force (`uf init`)** appends a `## Convention Packs` section at EOF,
-  after the oczjflow region, and is idempotent by heading presence.
+- **External convention-pack tooling** may append a `## Convention Packs`
+  section at EOF, after the oczjflow region; it is idempotent by heading
+  presence.
 - **SpecKit agent-context** owns its own delimited block
   (`<!-- SPECKIT START -->` / `<!-- SPECKIT END -->`) and replaces that block in
   place, also outside the oczjflow region.

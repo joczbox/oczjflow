@@ -88,12 +88,12 @@ counts.
 - [x] T018 [P] Add assertions `l1`–`l11` to `tests/render.sh`
 - [x] T019 [P] Document the plan workflow in `README.md`
 - [x] T020 [P] Add the "Plans and SpecKit" section to `templates/AGENTS.md.tmpl`
-- [x] T021 Refresh the org `AGENTS.md` with `oczjflow init gogs/roddiekieley`
+- [x] T021 Refresh the org `AGENTS.md` with `oczjflow init <host>/<org>`
 - [x] T022 Create the dogfood brief `.opencode/plans/plan-0001-plan-workflow.md`
 - [x] T023 [P] Create `specs/001-plan-workflow/spec.md` through SpecKit's feature creation
 - [x] T024 [P] Create `specs/001-plan-workflow/plan.md`
 - [x] T025 [P] Create `specs/001-plan-workflow/tasks.md`
-- [x] T026 Record the spec with `oczjflow plan link gogs/roddiekieley 0001 specs/001-plan-workflow`
+- [x] T026 Record the spec with `oczjflow plan link <host>/<org> 0001 specs/001-plan-workflow`
 - [x] T027 Merge `feat/submodule-org-root` into `main`
 - [x] T028 Merge `feat/plan-workflow` into `main`
 - [ ] T029 Push `main` (blocked: the github.com token lacks contents:write)

@@ -83,8 +83,8 @@ AGENTS.md                    # repo-level SPECKIT context block
   repository; otherwise the target must exist below the org root and contain
   `.git` (clone or submodule).
 - **SpecKit root resolution**: repository layout with `.specify` at the org root
-  uses the org root; otherwise the target repository. This matches the observed
-  ExampleOrg layout, where submodules have no `.specify`.
+  uses the org root; otherwise the target repository. This matches a
+  repository-layout org where submodules have no `.specify`.
 - **Promotion is not spec generation**: `plan promote` prints the sequence and
   records `speckit_root`; it never writes `spec.md` or runs `/speckit.*`.
 - **Numbering**: the printed instruction explicitly says not to pass

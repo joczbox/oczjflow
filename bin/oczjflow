@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # oczjflow — org-centric zellij workflow manager.
 #
-# Extracts the unbound-force / example-org org workflow into a reusable
-# procedure: render and install an AGENTS.md at any org root, ensure the
-# per-org zellij session and per-repo tabs exist, and report drift.
+# Extracts a reusable organization workflow into a procedure: render and
+# install an AGENTS.md at any org root, ensure the per-org zellij session and
+# per-repo tabs exist, and report drift.
 #
 # Usage:
 #   oczjflow gen <org>      Render AGENTS.md for <org> to stdout
@@ -43,7 +43,7 @@
 #   - an absolute org-root path
 #   - "<host>/<org>", e.g. "codeberg.org/forgejo" → /wip/src/codeberg.org/forgejo
 #   - a bare "<org>", searched under every configured host root; must be unique
-#     (e.g. "o3de" → /wip/src/github.com/o3de)
+#     (e.g. "example-org" → /wip/src/github.com/example-org)
 #
 # Organization layouts:
 #   plain - the org root is a plain directory; each immediate subdirectory is an
