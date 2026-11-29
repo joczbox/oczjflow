@@ -239,6 +239,42 @@ touches `~/.kube/config`.
 `kube pin` also maintains a `<!-- BEGIN oczjflow-kube -->` section **outside**
 the oczjflow-owned AGENTS.md region, so `init` preserves it.
 
+### Privacy and publication
+
+Public projects must not publish local network configuration, personal
+identifiers, or binding values. Policy lives at
+`<org-root>/.opencode/privacy.yml` (local, mode 600, never committed);
+`templates/privacy.example.yml` documents the schema.
+
+```sh
+$OCZJFLOW/bin/oczjflow privacy init <org> --mode public|private|summary
+$OCZJFLOW/bin/oczjflow privacy scan <org> --repo <path> --staged --check
+$OCZJFLOW/bin/oczjflow privacy install-hook <org> --repo <path>
+$OCZJFLOW/bin/oczjflow privacy status <org> --repo <path>
+
+$OCZJFLOW/bin/oczjflow spec bind <org> <spec-id> [--env <name>]
+$OCZJFLOW/bin/oczjflow spec render <org> <spec-id> [--env <name>]
+$OCZJFLOW/bin/oczjflow spec publish <org> <spec-id> [--mode <mode>]
+```
+
+- `public`: sanitized specs are committed and public history is canonical.
+- `private`: specs stay in the private annex; only a sanitized summary may be
+  public.
+- `summary`: sanitized summaries live under `docs/specs/`.
+
+The private annex is a **separate clone**, not a submodule. Public specs use
+`${PLACEHOLDER}` values; private bindings hold per-environment values and are
+never committed. `spec render` writes a mode-600 local copy under
+`.opencode/tmp` for agents.
+
+`privacy install-hook` installs `pre-commit` and `commit-msg` checks; the
+pull-request workflow in `.github/workflows/privacy.yml` is the CI backstop.
+History rewrites require a verified `git bundle --all` backup and run on a
+mirror with `git filter-repo`.
+
+See [`docs/privacy.md`](docs/privacy.md) for the full policy, publication, and
+history checklist.
+
 ### AGENTS.md ownership
 
 `oczjflow init` owns a delimited region of the org-root `AGENTS.md`:

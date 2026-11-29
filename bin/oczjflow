@@ -16,6 +16,8 @@
 #   oczjflow worktrees <org>  Refresh + list opencode worktrees for each clone
 #   oczjflow plan <cmd>       Pre-spec plan briefs in <org-root>/.opencode/plans
 #   oczjflow kube <cmd>       Per-session pinned kubeconfigs
+#   oczjflow privacy <cmd>    Privacy policy, scanning, hooks, history
+#   oczjflow spec <cmd>       Bind, render, and publish specifications
 #
 # Kube commands:
 #   kube pin <org> --context <ctx> [--profile <name>] [--source <kubeconfig>]
@@ -1826,7 +1828,900 @@ EOF
   esac
 }
 
-# Parse one <org> plus an optional --github flag.
+# --- privacy: policy, scanning, bindings, publication ---------------------
+
+privacy_policy_file() { printf '%s\n' "$ORG_ROOT/.opencode/privacy.yml"; }
+
+privacy_policy_present() { [[ -f $(privacy_policy_file) ]]; }
+
+privacy_unquote() {
+  local v=$1
+  v=${v%$'\r'}
+  if [[ $v == \"*\" && $v == *\" ]]; then v=${v:1:${#v}-2}; fi
+  if [[ $v == \'*\' && $v == *\' ]]; then v=${v:1:${#v}-2}; fi
+  printf '%s' "$v"
+}
+
+privacy_get() {
+  local key=$1 f v
+  f=$(privacy_policy_file)
+  [[ -f $f ]] || return 0
+  v=$(awk -v k="$key" '
+    $0 ~ "^"k":[[:space:]]*" {
+      v=$0; sub("^"k":[[:space:]]*", "", v); sub(/[[:space:]]+#.*$/, "", v)
+      print v; exit
+    }' "$f")
+  privacy_unquote "$v"
+}
+
+privacy_list() {
+  local key=$1 f
+  f=$(privacy_policy_file)
+  [[ -f $f ]] || return 0
+  awk -v k="$key" '
+    $0 ~ "^"k":" { inlist=1; next }
+    inlist && /^[[:space:]]*-[[:space:]]*/ {
+      v=$0; sub(/^[[:space:]]*-[[:space:]]*/, "", v); sub(/[[:space:]]+#.*$/, "", v)
+      print v; next
+    }
+    inlist && /^[^[:space:]]/ { exit }
+  ' "$f"
+}
+
+privacy_mode() {
+  local mode
+  mode=$(privacy_get spec_publication)
+  printf '%s\n' "${mode:-private}"
+}
+
+privacy_default_env() {
+  local env
+  env=$(privacy_get default_environment)
+  printf '%s\n' "${env:-dev}"
+}
+
+privacy_project() {
+  local p
+  p=$(privacy_get project)
+  printf '%s\n' "${p:-$ORG}"
+}
+
+privacy_annex() {
+  local p
+  p=${OCZJFLOW_PRIVATE_SPECS:-}
+  if [[ -z $p ]]; then p=$(privacy_get private_specs); fi
+  if [[ -z $p ]]; then p=$ORG_ROOT/.opencode/private-specs; fi
+  p=${p/#\~/$HOME}
+  printf '%s\n' "$p"
+}
+
+# Resolve the repository the privacy command operates on. The policy and
+# private annex live at the org root; public specs and hooks live in a
+# repository below it.
+privacy_resolve_repo() {
+  local repo=${1:-$PWD} top
+  top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || \
+    die "not a git repository: $repo (pass --repo <path>)"
+  top=$(cd "$top" && pwd -P)
+  case $top in
+    "$ORG_ROOT"|"$ORG_ROOT"/*) ;;
+    *) die "repository is not under the org root: $top" ;;
+  esac
+  PRIVACY_REPO=$top
+}
+
+privacy_validate() {
+  local mode env annex root_real annex_real rel
+  privacy_policy_present || return 0
+  mode=$(privacy_mode)
+  case $mode in
+    public|private|summary) ;;
+    *) die "invalid spec_publication in $(privacy_policy_file): $mode" ;;
+  esac
+  env=$(privacy_default_env)
+  [[ $env =~ ^[a-z0-9][a-z0-9_-]*$ ]] \
+    || die "invalid default_environment in $(privacy_policy_file): $env"
+  annex=$(privacy_annex)
+  if [[ -e $ORG_ROOT/.git ]]; then
+    root_real=$(realpath -m "$ORG_ROOT")
+    annex_real=$(realpath -m "$annex")
+    if [[ $annex_real == "$root_real"/* && $annex_real != "$root_real/.opencode/"* ]]; then
+      die "private_specs must be outside the repository or under .opencode/: $annex"
+    fi
+    if [[ $annex_real == "$root_real"/* ]]; then
+      rel=${annex_real#"$root_real"/}
+      git -C "$ORG_ROOT" check-ignore -q "$rel" \
+        || die "private_specs path is inside the repository and not ignored: $annex"
+    fi
+  fi
+}
+
+privacy_hooks_dir() {
+  local d
+  d=$(git -C "$PRIVACY_REPO" rev-parse --git-path hooks 2>/dev/null) || return 1
+  [[ $d == /* ]] || d=$PRIVACY_REPO/${d#./}
+  printf '%s\n' "$d"
+}
+
+privacy_load_rules() {
+  local p
+  PRIVACY_ALLOW=()
+  PRIVACY_DENY=()
+  PRIVACY_ALLOW+=('example\.(com|org|test)')
+  PRIVACY_ALLOW+=('<(kind|okd)-[a-z0-9-]+>')
+  while IFS= read -r p; do
+    p=$(privacy_unquote "$p")
+    [[ -n $p ]] && PRIVACY_ALLOW+=("$p")
+  done < <(privacy_list allow)
+  while IFS= read -r p; do
+    p=$(privacy_unquote "$p")
+    [[ -n $p ]] && PRIVACY_DENY+=("$p")
+  done < <(privacy_list deny)
+}
+
+privacy_path_allowed() {
+  local path=$1 p
+  for p in "${PRIVACY_ALLOW[@]}"; do
+    [[ $path =~ $p ]] && return 0
+  done
+  return 1
+}
+
+privacy_line_allowed() {
+  local line=$1 p
+  for p in "${PRIVACY_ALLOW[@]}"; do
+    [[ $line =~ $p ]] && return 0
+  done
+  return 1
+}
+
+privacy_report() {
+  local rule=$1 path=$2 line=$3 commit=${4:-}
+  PRIVACY_FINDINGS=$((PRIVACY_FINDINGS + 1))
+  if [[ $PRIVACY_JSON == 1 ]]; then
+    jq -cn --arg rule "$rule" --arg path "$path" --arg commit "$commit" \
+      --arg line "$line" \
+      '{rule:$rule,path:$path,line:($line|tonumber),commit:$commit,redacted:true}'
+  else
+    printf '%s:%s: %s%s (value redacted)\n' "$path" "$line" "$rule" \
+      "${commit:+ [$commit]}"
+  fi
+}
+
+privacy_path_rule() {
+  local path=$1 line=${2:-0} commit=${3:-}
+  privacy_path_allowed "$path" && return 0
+  case $path in
+    .opencode/*|*/.opencode/*) privacy_report private-artifact "$path" "$line" "$commit" ;;
+    bindings/*|*/bindings/*) privacy_report binding-artifact "$path" "$line" "$commit" ;;
+    *.env|*.env.*) privacy_report binding-artifact "$path" "$line" "$commit" ;;
+    *kube*.yaml|*kube*.yml) privacy_report private-artifact "$path" "$line" "$commit" ;;
+    *provenance*.yaml|*provenance*.yml|*provenance*.json)
+      privacy_report private-artifact "$path" "$line" "$commit" ;;
+  esac
+}
+
+privacy_scan_line() {
+  local path=$1 line_no=$2 line=$3 commit=${4:-} p
+  privacy_line_allowed "$line" && return 0
+  if [[ $path == .gitmodules || $path == */.gitmodules ]]; then
+    if [[ $line =~ ^[[:space:]]*url[[:space:]]*=[[:space:]]*(\.\./|/|[^ ]*@|[^ ]*\.(internal|local|corp)) ]]; then
+      privacy_report private-submodule "$path" "$line_no" "$commit"
+      return 0
+    fi
+  fi
+  for p in "${PRIVACY_DENY[@]}"; do
+    if [[ $line =~ $p ]]; then
+      privacy_report configured-identity "$path" "$line_no" "$commit"
+      return 0
+    fi
+  done
+  if [[ $line =~ (ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}) ]]; then
+    privacy_report secret-token "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ ^[[:space:]]*-----BEGIN[[:space:]]+[A-Z[:space:]]*PRIVATE[[:space:]]+KEY----- ]]; then
+    privacy_report secret-key "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ (client-key-data|client-certificate-data|token):[[:space:]]*[A-Za-z0-9+/=]{20,} ]]; then
+    privacy_report kube-credential "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ (GH_TOKEN=|_TOKEN=)[A-Za-z0-9_\-]{20,} ]]; then
+    privacy_report token-setting "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ api[_-]?key[[:space:]]*[:=][[:space:]]*[\"\']?[A-Za-z0-9_\-]{16,} ]]; then
+    privacy_report token-setting "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ (^|[^0-9])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}) ]]; then
+    privacy_report private-address "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ 127\.0\.0\.1:[0-9]+ ]]; then
+    privacy_report loopback-port "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ (/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+) ]]; then
+    privacy_report home-path "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ (default/api-[A-Za-z0-9._-]+|api-okd-[A-Za-z0-9._-]+|kind-[A-Za-z0-9._-]+) ]]; then
+    privacy_report kube-context "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,} ]]; then
+    privacy_report identity-email "$path" "$line_no" "$commit"; return 0
+  fi
+  return 0
+}
+
+privacy_scan_content() {
+  local path=$1 commit=${2:-} line_no=0 line
+  while IFS= read -r line || [[ -n $line ]]; do
+    line_no=$((line_no + 1))
+    privacy_scan_line "$path" "$line_no" "$line" "$commit"
+  done
+}
+
+privacy_scan_file() {
+  local rel=$1 full=$PRIVACY_REPO/$1
+  privacy_path_allowed "$rel" && return 0
+  [[ -f $full ]] || return 0
+  grep -Iq . "$full" 2>/dev/null || return 0
+  privacy_path_rule "$rel"
+  privacy_scan_content "$rel" <"$full"
+}
+
+privacy_scan_worktree() {
+  local rel
+  while IFS= read -r -d '' rel; do
+    privacy_scan_file "$rel"
+  done < <(git -C "$PRIVACY_REPO" ls-files -z)
+}
+
+privacy_scan_staged() {
+  local rel
+  while IFS= read -r -d '' rel; do
+    privacy_path_allowed "$rel" && continue
+    privacy_path_rule "$rel"
+    privacy_scan_content "$rel" < <(git -C "$PRIVACY_REPO" show ":$rel" 2>/dev/null)
+  done < <(git -C "$PRIVACY_REPO" diff --cached --name-only --diff-filter=ACMR -z)
+}
+
+privacy_scan_history() {
+  local range=${1:-} commit rel
+  local revs
+  if [[ -n $range ]]; then
+    revs=$(git -C "$PRIVACY_REPO" rev-list "$range" 2>/dev/null) || return 0
+  else
+    revs=$(git -C "$PRIVACY_REPO" rev-list --all)
+  fi
+  while IFS= read -r commit; do
+    [[ -n $commit ]] || continue
+    while IFS= read -r rel; do
+      [[ -n $rel ]] || continue
+      privacy_path_allowed "$rel" && continue
+      privacy_path_rule "$rel" 0 "$commit"
+      privacy_scan_content "$rel" "$commit" \
+        < <(git -C "$PRIVACY_REPO" show "$commit:$rel" 2>/dev/null)
+    done < <(git -C "$PRIVACY_REPO" ls-tree -r --name-only "$commit")
+  done <<<"$revs"
+}
+
+privacy_write_record() {
+  local scope=$1 dir=$ORG_ROOT/.opencode/tmp
+  mkdir -p "$dir"
+  chmod 700 "$dir" 2>/dev/null || true
+  jq -cn --arg scope "$scope" --arg mode "$(privacy_mode)" \
+    --arg repo "${PRIVACY_REPO:-}" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson findings "${PRIVACY_FINDINGS:-0}" \
+    '{timestamp:$timestamp,scope:$scope,mode:$mode,repo:$repo,findings:$findings}' \
+    >"$dir/privacy-last-scan.json"
+  chmod 600 "$dir/privacy-last-scan.json"
+}
+
+privacy_fix_with_mapping() {
+  local mapping=$1 old new rel full tmp n=0
+  [[ -f $mapping ]] || die "mapping not found: $mapping"
+  while IFS= read -r line; do
+    [[ -z $line || $line == \#* ]] && continue
+    old=${line%%=>*}; new=${line#*=>}
+    [[ $line == *"=>"* ]] || die "mapping lines must be old=>new"
+    if [[ $old =~ (ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}) ]]; then
+      die "refusing to rewrite a secret mapping entry"
+    fi
+    while IFS= read -r -d '' rel; do
+      full=$PRIVACY_REPO/$rel
+      grep -Iq . "$full" 2>/dev/null || continue
+      grep -Fq -- "$old" "$full" || continue
+      tmp=$(mktemp "$full.tmp.XXXXXX") || die "cannot create a temporary file for $full"
+      awk -v old="$old" -v new="$new" '
+        { while ((i=index($0,old))>0) $0=substr($0,1,i-1) new substr($0,i+length(old)); print }
+      ' "$full" >"$tmp" || { rm -f "$tmp"; die "fix failed for $full"; }
+      chmod "$(stat -c %a "$full")" "$tmp" 2>/dev/null || true
+      mv "$tmp" "$full"
+      n=$((n + 1))
+    done < <(git -C "$PRIVACY_REPO" ls-files -z)
+  done <"$mapping"
+  echo "privacy fix: updated $n file(s)"
+}
+
+privacy_scan() {
+  local org="" repo="" scope=worktree range="" check=0 json=0 fix=0 mapping="" message=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --repo) repo=${2:-}; shift 2 ;;
+      --staged) scope=staged; shift ;;
+      --history) scope=history; shift ;;
+      --range) scope=range; range=${2:-}; shift 2 ;;
+      --message-file) scope=message; message=${2:-}; shift 2 ;;
+      --check) check=1; shift ;;
+      --json) json=1; shift ;;
+      --fix) fix=1; shift ;;
+      --mapping) mapping=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow privacy scan <org> [--repo <path>] [--staged|--history|--range <r>|--message-file <f>] [--check] [--json] [--fix --mapping <file>]"
+  resolve_org_root "$org"
+  privacy_validate
+  privacy_resolve_repo "$repo"
+  privacy_load_rules
+  PRIVACY_JSON=$json
+  PRIVACY_FINDINGS=0
+  if [[ $fix == 1 ]]; then
+    [[ -n $mapping ]] || die "--fix requires --mapping <file>"
+    privacy_fix_with_mapping "$mapping"
+  fi
+  case $scope in
+    worktree) privacy_scan_worktree ;;
+    staged) privacy_scan_staged ;;
+    history) privacy_scan_history ;;
+    range) [[ -n $range ]] || die "--range requires a revision range"; privacy_scan_history "$range" ;;
+    message)
+      [[ -n $message && -f $message ]] || die "--message-file requires an existing file"
+      privacy_path_rule "commit-msg"
+      privacy_scan_content "commit-msg" <"$message"
+      ;;
+  esac
+  privacy_write_record "$scope"
+  if [[ $json == 0 ]]; then
+    echo "privacy: $PRIVACY_FINDINGS finding(s) in $PRIVACY_REPO ($scope)"
+  fi
+  if [[ $check == 1 && $PRIVACY_FINDINGS -gt 0 ]]; then
+    return 1
+  fi
+  return 0
+}
+
+privacy_init() {
+  local org="" mode="private" force=0 f annex
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --mode) mode=${2:-}; shift 2 ;;
+      --force) force=1; shift ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow privacy init <org> [--mode public|private|summary] [--force]"
+  case $mode in public|private|summary) ;; *) die "invalid mode: $mode" ;; esac
+  resolve_org_root "$org"
+  f=$(privacy_policy_file)
+  if [[ -f $f && $force != 1 ]]; then
+    die "policy exists: $f (pass --force to replace)"
+  fi
+  mkdir -p "$(dirname "$f")" "$ORG_ROOT/.opencode/private-specs"
+  chmod 700 "$ORG_ROOT/.opencode" "$ORG_ROOT/.opencode/private-specs" 2>/dev/null || true
+  (
+    umask 077
+    cat >"$f" <<EOF
+# Local privacy policy. Never commit this file.
+spec_publication: $mode
+private_specs: $ORG_ROOT/.opencode/private-specs
+default_environment: dev
+deny: []
+allow:
+  - 'example\\.(com|org|test)'
+EOF
+  )
+  chmod 600 "$f"
+  echo "privacy policy: wrote $f (mode: $mode)"
+}
+
+privacy_status() {
+  local org="" repo="" mode f hooks last
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --repo) repo=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow privacy status <org> [--repo <path>]"
+  resolve_org_root "$org"
+  echo "== privacy: $ORG ($ORG_ROOT)"
+  f=$(privacy_policy_file)
+  if [[ ! -f $f ]]; then
+    echo "policy: none (advisory only; run: oczjflow privacy init $ORG_ARG)"
+  else
+    mode=$(privacy_mode)
+    echo "policy: $f (mode: $mode)"
+    echo "private_specs: $(privacy_annex)"
+    echo "default_environment: $(privacy_default_env)"
+    privacy_validate
+    local hmode
+    hmode=$(stat -c %a "$f" 2>/dev/null || echo '?')
+    [[ $hmode == 600 ]] || echo "WARNING: policy mode is $hmode, expected 600"
+  fi
+  if privacy_resolve_repo "$repo" 2>/dev/null; then
+    hooks=$(privacy_hooks_dir)
+    if grep -qF 'Managed by oczjflow privacy install-hook' "$hooks/pre-commit" 2>/dev/null; then
+      echo "hooks: installed ($PRIVACY_REPO)"
+    else
+      echo "hooks: missing ($PRIVACY_REPO)"
+    fi
+    last=$ORG_ROOT/.opencode/tmp/privacy-last-scan.json
+    if [[ -f $last ]]; then
+      echo "last scan: $(jq -r '"\(.timestamp) \(.scope) findings=\(.findings)"' "$last" 2>/dev/null || echo present)"
+    else
+      echo "last scan: none"
+    fi
+    if [[ -f $f ]]; then
+      local env id spec binding placeholders missing
+      env=$(privacy_default_env)
+      for spec in "$PRIVACY_REPO"/specs/*/spec.md; do
+        [[ -e $spec ]] || continue
+        id=$(basename "$(dirname "$spec")")
+        placeholders=$(grep -oE '\$\{[A-Z][A-Z0-9_]*\}' "$spec" | sed 's/[${}]//g' | sort -u)
+        [[ -z $placeholders ]] && continue
+        binding=$(privacy_annex)/projects/$(privacy_project)/bindings/$id/$env.yaml
+        [[ -f $binding ]] || { echo "binding: missing for $id ($env)"; continue; }
+        missing=0
+        while IFS= read -r p; do
+          [[ -z $p ]] && continue
+          grep -qE "^$p:" "$binding" || missing=$((missing + 1))
+        done <<<"$placeholders"
+        [[ $missing -eq 0 ]] || echo "binding: $id has $missing unresolved placeholder(s)"
+      done
+    fi
+  else
+    echo "hooks: unknown (run from a repository under the org root or pass --repo)"
+  fi
+}
+
+privacy_install_hook() {
+  local org="" repo="" force=0 bin hooks pre msg tmp
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --repo) repo=${2:-}; shift 2 ;;
+      --force) force=1; shift ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow privacy install-hook <org> [--repo <path>] [--force]"
+  resolve_org_root "$org"
+  privacy_validate
+  privacy_resolve_repo "$repo"
+  bin=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+  hooks=$(privacy_hooks_dir) || die "cannot resolve hooks directory"
+  mkdir -p "$hooks"
+  pre=$hooks/pre-commit
+  msg=$hooks/commit-msg
+  if [[ -f $pre ]] && ! grep -qF 'Managed by oczjflow privacy install-hook' "$pre"; then
+    [[ $force == 1 ]] || die "existing pre-commit hook is not managed; pass --force"
+    cp -p "$pre" "$pre.bak-$(date +%Y%m%d-%H%M%S)"
+  fi
+  if [[ -f $msg ]] && ! grep -qF 'Managed by oczjflow privacy install-hook' "$msg"; then
+    [[ $force == 1 ]] || die "existing commit-msg hook is not managed; pass --force"
+    cp -p "$msg" "$msg.bak-$(date +%Y%m%d-%H%M%S)"
+  fi
+  tmp=$(mktemp "$pre.XXXXXX")
+  {
+    echo '#!/usr/bin/env bash'
+    echo '# Managed by oczjflow privacy install-hook'
+    printf 'exec %q privacy scan %q --repo "$(git rev-parse --show-toplevel)" --staged --check\n' \
+      "$bin" "$ORG_ROOT"
+  } >"$tmp"
+  chmod 755 "$tmp"; mv "$tmp" "$pre"
+  tmp=$(mktemp "$msg.XXXXXX")
+  {
+    echo '#!/usr/bin/env bash'
+    echo '# Managed by oczjflow privacy install-hook'
+    printf 'exec %q privacy scan %q --repo "$(git rev-parse --show-toplevel)" --message-file "$1" --check\n' \
+      "$bin" "$ORG_ROOT"
+  } >"$tmp"
+  chmod 755 "$tmp"; mv "$tmp" "$msg"
+  echo "privacy hooks: installed in $hooks"
+}
+
+
+# --- spec bindings, rendering, publication --------------------------------
+
+privacy_spec_dir() {
+  local id=$1 d annex
+  for d in "$PRIVACY_REPO/specs/$id"; do
+    [[ -d $d ]] && { printf '%s\n' "$d"; return 0; }
+  done
+  annex=$(privacy_annex)
+  for d in \
+    "$annex/projects/$(privacy_project)/specs/$id" \
+    "$annex/specs/$id"; do
+    [[ -d $d ]] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+
+privacy_spec_placeholders() {
+  local spec=$1
+  grep -oE '\$\{[A-Z][A-Z0-9_]*\}' "$spec" 2>/dev/null \
+    | sed 's/[${}]//g' | sort -u || true
+}
+
+privacy_binding_file() {
+  local id=$1 env=$2
+  printf '%s\n' "$(privacy_annex)/projects/$(privacy_project)/bindings/$id/$env.yaml"
+}
+
+privacy_binding_keys() {
+  local file=$1
+  awk -F: '
+    /^[A-Z][A-Z0-9_]*[[:space:]]*:/ {
+      k=$1; gsub(/[[:space:]]/, "", k); print k
+    }' "$file"
+}
+
+privacy_binding_get() {
+  local file=$1 key=$2 v
+  v=$(awk -v k="$key" '
+    $0 ~ "^"k"[[:space:]]*:" {
+      v=$0; sub("^"k"[[:space:]]*:[[:space:]]*", "", v); print v; exit
+    }' "$file")
+  privacy_unquote "$v"
+}
+
+privacy_validate_binding() {
+  local file=$1 spec=$2 key value placeholders p
+  [[ -f $file ]] || die "binding not found: $file"
+  placeholders=$(privacy_spec_placeholders "$spec")
+  while IFS= read -r key; do
+    [[ -n $key ]] || continue
+    [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "invalid binding key: $key"
+    grep -qxF -- "$key" <<<"$placeholders" \
+      || die "binding key '$key' is not referenced by $spec"
+    value=$(privacy_binding_get "$file" "$key")
+    [[ -n $value ]] || die "binding key '$key' is empty"
+    case $value in
+      *[$'\n\r\t']*) die "binding key '$key' contains a control character" ;;
+    esac
+    if [[ $value =~ (ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN|client-key-data|client-certificate-data|token:) ]]; then
+      die "binding key '$key' contains secret material"
+    fi
+  done < <(privacy_binding_keys "$file")
+  while IFS= read -r p; do
+    [[ -n $p ]] || continue
+    grep -qE "^$p[[:space:]]*:" "$file" \
+      || die "binding is missing placeholder '$p' for $spec"
+  done <<<"$placeholders"
+}
+
+privacy_write_example() {
+  local specdir=$1 file=$1/binding.example.yaml key value
+  [[ -f $file ]] && return 0
+  : >"$file"
+  {
+    echo "# Public example: keys and safe values only."
+    while IFS= read -r key; do
+      [[ -n $key ]] || continue
+      value="example-${key,,}"
+      value=${value//_/-}
+      printf '%s: %s\n' "$key" "$value"
+    done < <(privacy_spec_placeholders "$specdir/spec.md")
+  } >"$file"
+  chmod 644 "$file"
+}
+
+privacy_update_provenance() {
+  local id=$1 spec=$2 annex proj dir file
+  annex=$(privacy_annex)
+  proj=$(privacy_project)
+  dir=$annex/projects/$proj/provenance
+  mkdir -p "$dir"
+  chmod 700 "$annex" "$annex/projects" "$annex/projects/$proj" "$dir" 2>/dev/null || true
+  file=$dir/$id.yaml
+  (
+    umask 077
+    {
+      printf 'spec: %s\n' "$id"
+      printf 'public_spec: %s\n' "${spec#"$PRIVACY_REPO"/}"
+      printf 'public_revision: %s\n' "$(git -C "$PRIVACY_REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+      printf 'binding_revision: %s\n' "$(git -C "$annex" rev-parse HEAD 2>/dev/null || echo unknown)"
+      printf 'updated: %s\n' "$(date +%F)"
+    } >"$file"
+  )
+  chmod 600 "$file"
+}
+
+spec_bind() {
+  local org="" id="" env="" repo="" specdir binding example key value
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --env) env=${2:-}; shift 2 ;;
+      --repo) repo=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) if [[ -z $org ]]; then org=$1; elif [[ -z $id ]]; then id=$1; else die "unexpected argument: $1"; fi; shift ;;
+    esac
+  done
+  [[ -n $org && -n $id ]] || die "usage: oczjflow spec bind <org> <spec-id> [--env <name>] [--repo <path>]"
+  resolve_org_root "$org"
+  privacy_validate
+  privacy_resolve_repo "$repo"
+  specdir=$(privacy_spec_dir "$id") || die "spec not found: $id"
+  env=${env:-$(privacy_default_env)}
+  [[ $env =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "invalid environment: $env"
+  binding=$(privacy_binding_file "$id" "$env")
+  example=$specdir/binding.example.yaml
+  privacy_write_example "$specdir"
+  mkdir -p "$(dirname "$binding")"
+  chmod 700 "$(privacy_annex)" "$(dirname "$binding")" 2>/dev/null || true
+  if [[ ! -f $binding ]]; then
+    (
+      umask 077
+      {
+        printf '# Private binding for %s (%s). Never commit this file.\n' "$id" "$env"
+        while IFS= read -r key; do
+          [[ -n $key ]] || continue
+          value=""
+          if [[ -f $example ]]; then value=$(privacy_binding_get "$example" "$key"); fi
+          printf '%s: %s\n' "$key" "$value"
+        done < <(privacy_spec_placeholders "$specdir/spec.md")
+      } >"$binding"
+    )
+    chmod 600 "$binding"
+    echo "spec bind: wrote $binding"
+  else
+    echo "spec bind: kept $binding"
+  fi
+  privacy_update_provenance "$id" "$specdir/spec.md"
+}
+
+spec_render() {
+  local org="" id="" env="" repo="" specdir binding key value out content
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --env) env=${2:-}; shift 2 ;;
+      --repo) repo=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) if [[ -z $org ]]; then org=$1; elif [[ -z $id ]]; then id=$1; else die "unexpected argument: $1"; fi; shift ;;
+    esac
+  done
+  [[ -n $org && -n $id ]] || die "usage: oczjflow spec render <org> <spec-id> [--env <name>] [--repo <path>]"
+  resolve_org_root "$org"
+  privacy_validate
+  privacy_resolve_repo "$repo"
+  specdir=$(privacy_spec_dir "$id") || die "spec not found: $id"
+  env=${env:-$(privacy_default_env)}
+  [[ $env =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "invalid environment: $env"
+  binding=$(privacy_binding_file "$id" "$env")
+  privacy_validate_binding "$binding" "$specdir/spec.md"
+  content=$(<"$specdir/spec.md")
+  while IFS= read -r key; do
+    [[ -n $key ]] || continue
+    value=$(privacy_binding_get "$binding" "$key")
+    content=${content//\$\{$key\}/$value}
+  done < <(privacy_spec_placeholders "$specdir/spec.md")
+  if [[ $content =~ \$\{[A-Z][A-Z0-9_]*\} ]]; then
+    die "render: unresolved placeholder in $specdir/spec.md"
+  fi
+  mkdir -p "$ORG_ROOT/.opencode/tmp"
+  chmod 700 "$ORG_ROOT/.opencode/tmp" 2>/dev/null || true
+  out=$ORG_ROOT/.opencode/tmp/$id-$env.md
+  local tmp
+  tmp=$(mktemp "$out.XXXXXX") || die "cannot create rendered file"
+  printf '%s\n' "$content" >"$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$out"
+  case $out in
+    "$PRIVACY_REPO"/*)
+      git -C "$PRIVACY_REPO" check-ignore -q "$out" \
+        || die "rendered file is inside the repository and not ignored: $out"
+      ;;
+  esac
+  echo "spec render: wrote $out (mode 600)"
+}
+
+spec_publish() {
+  local org="" id="" mode="" repo="" specdir src pubdir summary tmp
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --mode) mode=${2:-}; shift 2 ;;
+      --repo) repo=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) if [[ -z $org ]]; then org=$1; elif [[ -z $id ]]; then id=$1; else die "unexpected argument: $1"; fi; shift ;;
+    esac
+  done
+  [[ -n $org && -n $id ]] || die "usage: oczjflow spec publish <org> <spec-id> [--mode <mode>] [--repo <path>]"
+  [[ $id =~ ^[0-9]{3}-[a-z0-9-]+$ ]] || die "invalid spec id: $id"
+  resolve_org_root "$org"
+  privacy_validate
+  privacy_resolve_repo "$repo"
+  privacy_load_rules
+  mode=${mode:-$(privacy_mode)}
+  case $mode in public|private|summary) ;; *) die "invalid mode: $mode" ;; esac
+  specdir=$(privacy_spec_dir "$id") || die "spec not found: $id"
+  pubdir=$PRIVACY_REPO/specs/$id
+  PRIVACY_FINDINGS=0
+  PRIVACY_JSON=0
+  if [[ $mode == public ]]; then
+    if [[ $specdir != "$pubdir" ]]; then
+      while IFS= read -r f; do
+        [[ -f $specdir/$f ]] || continue
+        privacy_scan_content "$id/$f" <"$specdir/$f"
+      done <<<"spec.md
+plan.md
+tasks.md"
+      [[ $PRIVACY_FINDINGS -eq 0 ]] || die "publication blocked: $PRIVACY_FINDINGS finding(s) in $specdir"
+      mkdir -p "$pubdir"
+      for f in spec.md plan.md tasks.md; do
+        [[ -f $specdir/$f ]] && cp -p "$specdir/$f" "$pubdir/$f"
+      done
+      chmod 644 "$pubdir"/*.md 2>/dev/null || true
+    else
+      for f in "$pubdir"/*.md; do
+        [[ -f $f ]] || continue
+        privacy_scan_content "${f#"$PRIVACY_REPO"/}" <"$f"
+      done
+      [[ $PRIVACY_FINDINGS -eq 0 ]] || die "publication blocked: $PRIVACY_FINDINGS finding(s) in $pubdir"
+    fi
+    privacy_write_example "$pubdir"
+    privacy_update_provenance "$id" "$pubdir/spec.md"
+    echo "spec publish: $id -> $pubdir (public)"
+  else
+    [[ -d $pubdir ]] && die "spec $id is already public; change the policy mode before publishing"
+    mkdir -p "$PRIVACY_REPO/docs/specs"
+    summary=$PRIVACY_REPO/docs/specs/$id.md
+    tmp=$(mktemp "$summary.XXXXXX") || die "cannot create summary"
+    {
+      printf '# Feature summary: %s\n\n' "$id"
+      awk '/^## Why/{p=1} /^## Capabilities/{p=0} p' "$specdir/spec.md"
+    } >"$tmp"
+    privacy_scan_content "docs/specs/$id.md" <"$tmp"
+    if [[ $PRIVACY_FINDINGS -gt 0 ]]; then
+      rm -f "$tmp"
+      die "publication blocked: $PRIVACY_FINDINGS finding(s) in the summary"
+    fi
+    chmod 644 "$tmp"; mv "$tmp" "$summary"
+    privacy_update_provenance "$id" "$specdir/spec.md"
+    echo "spec publish: $id -> $summary ($mode)"
+  fi
+}
+
+# --- history sanitization -------------------------------------------------
+
+privacy_backup() {
+  local org="" out="" repo="" repo_path
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --out) out=${2:-}; shift 2 ;;
+      --repo) repo=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow privacy backup <org> [--repo <path>] [--out <path>]"
+  resolve_org_root "$org"
+  privacy_resolve_repo "$repo"
+  repo_path=$PRIVACY_REPO
+  if [[ -z $out ]]; then
+    out=$HOME/oczjflow-backups/$(basename "$repo_path")-pre-rewrite-$(date +%Y%m%d-%H%M%S).bundle
+  fi
+  out=$(realpath -m "$out")
+  case $out in
+    "$repo_path"/*) die "backup path must be outside the repository: $out" ;;
+  esac
+  mkdir -p "$(dirname "$out")"
+  chmod 700 "$(dirname "$out")" 2>/dev/null || true
+  git -C "$repo_path" bundle create "$out" --all
+  git bundle verify "$out" >/dev/null
+  echo "privacy backup: $out (verified)"
+}
+
+privacy_rewrite() {
+  local org="" mapping="" bundle="" repo="" repo_path line old new n total=0 dry=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --mapping) mapping=${2:-}; shift 2 ;;
+      --bundle) bundle=${2:-}; shift 2 ;;
+      --repo) repo=${2:-}; shift 2 ;;
+      --dry-run) dry=1; shift ;;
+      -*) die "unknown option: $1" ;;
+      *) [[ -z $org ]] || die "unexpected argument: $1"; org=$1; shift ;;
+    esac
+  done
+  [[ -n $org ]] || die "usage: oczjflow privacy rewrite <org> --mapping <file> --bundle <file> [--repo <path>] [--dry-run]"
+  resolve_org_root "$org"
+  privacy_resolve_repo "$repo"
+  repo_path=$PRIVACY_REPO
+  [[ -f $bundle ]] || die "bundle not found: $bundle"
+  git bundle verify "$bundle" >/dev/null || die "bundle verification failed: $bundle"
+  [[ -f $mapping ]] || die "mapping not found: $mapping"
+  while IFS= read -r line; do
+    [[ -z $line || $line == \#* ]] && continue
+    old=${line%%=>*}; new=${line#*=>}
+    [[ $line == *"=>"* ]] || die "mapping lines must be old=>new"
+    if [[ $old =~ (ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}) ]]; then
+      die "refusing to rewrite a secret mapping entry"
+    fi
+    n=$(git -C "$repo_path" log --all -S "$old" --oneline | wc -l)
+    total=$((total + n))
+    if [[ $dry == 1 ]]; then
+      printf 'mapping entry: commits=%s\n' "$n"
+    fi
+  done <"$mapping"
+  if [[ $dry == 1 ]]; then
+    echo "privacy rewrite dry-run: $total matching commit(s); no objects changed"
+    return 0
+  fi
+  command -v git-filter-repo >/dev/null || die "git-filter-repo is required for rewrite"
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  git clone --mirror "$repo_path" "$tmp/repo.git" >/dev/null 2>&1 \
+    || die "cannot create rewrite mirror"
+  git -C "$tmp/repo.git" filter-repo --replace-text "$mapping" --force >/dev/null
+  while IFS= read -r line; do
+    [[ -z $line || $line == \#* ]] && continue
+    old=${line%%=>*}
+    [[ -z $old ]] && continue
+    leftover=$(git -C "$tmp/repo.git" log --all -S "$old" --oneline | wc -l)
+    [[ $leftover -eq 0 ]] || die "rewrite left $leftover commit(s) matching a mapping entry"
+  done <"$mapping"
+  echo "privacy rewrite: verified mirror at $tmp/repo.git"
+  echo "review, then publish with:"
+  echo "  git -C $tmp/repo.git push --force-with-lease <remote> 'refs/heads/*:refs/heads/*'"
+  echo "  update tags and the remote default branch; warn collaborators and forks"
+}
+
+cmd_privacy() {
+  local sub=${1:-}
+  if [[ $# -gt 0 ]]; then shift; fi
+  case $sub in
+    init) privacy_init "$@" ;;
+    scan) privacy_scan "$@" ;;
+    status) privacy_status "$@" ;;
+    install-hook) privacy_install_hook "$@" ;;
+    backup) privacy_backup "$@" ;;
+    rewrite) privacy_rewrite "$@" ;;
+    ""|-h|--help|help)
+      cat <<'EOF'
+usage: oczjflow privacy <command> ...
+  init <org> [--mode public|private|summary] [--force]
+  scan <org> [--repo <path>] [--staged|--history|--range <r>|--message-file <f>] [--check] [--json] [--fix --mapping <file>]
+  status <org> [--repo <path>]
+  install-hook <org> [--repo <path>] [--force]
+  backup <org> [--repo <path>] [--out <path>]
+  rewrite <org> --mapping <file> --bundle <file> [--repo <path>] [--dry-run]
+EOF
+      ;;
+    *) die "unknown privacy command: $sub" ;;
+  esac
+}
+
+cmd_spec() {
+  local sub=${1:-}
+  if [[ $# -gt 0 ]]; then shift; fi
+  case $sub in
+    bind) spec_bind "$@" ;;
+    render) spec_render "$@" ;;
+    publish) spec_publish "$@" ;;
+    ""|-h|--help|help)
+      cat <<'EOF'
+usage: oczjflow spec <command> ...
+  bind <org> <spec-id> [--env <name>] [--repo <path>]
+  render <org> <spec-id> [--env <name>] [--repo <path>]
+  publish <org> <spec-id> [--mode <mode>] [--repo <path>]
+EOF
+      ;;
+    *) die "unknown spec command: $sub" ;;
+  esac
+}
+
 parse_org_args() {
   FORCE_GITHUB=0
   ARG_ORG=""
@@ -1851,5 +2746,7 @@ case ${1:-} in
   worktrees) shift; parse_org_args "$@"; cmd_worktrees "$ARG_ORG" ;;
   plan)   shift; cmd_plan "$@" ;;
   kube)   shift; cmd_kube "$@" ;;
+  privacy) shift; cmd_privacy "$@" ;;
+  spec)   shift; cmd_spec "$@" ;;
   *) sed -n '2,48p' "$0"; exit 1 ;;
 esac

@@ -1,0 +1,16 @@
+# Copy this file to <org-root>/.opencode/privacy.yml and set mode 600.
+# The real policy is local and MUST NOT be committed.
+
+spec_publication: private   # public | private | summary
+private_specs: /path/to/private-specs
+default_environment: dev
+
+# Add project-specific identity/topology patterns. Examples only.
+deny:
+  - '<internal-domain>'
+  - '<organization-name>'
+  - '<cluster-context-prefix>'
+
+# Public example values and test fixtures only.
+allow:
+  - 'example\.(com|org|test)'

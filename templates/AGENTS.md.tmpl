@@ -39,6 +39,20 @@ committed); committed SpecKit specs are the durable record.
 - In a repository layout, SpecKit runs at the org root (submodules have no
   `.specify`). In a plain layout it runs in the target repository.
 
+## Privacy and publication
+
+- The privacy policy is local: `.opencode/privacy.yml`. Never commit it.
+- Public specs use `${PLACEHOLDER}` values. Private bindings and the private
+  annex stay outside tracked paths; do not use a git submodule.
+- Run `oczjflow privacy scan <org> --staged --check` before committing.
+  `oczjflow privacy install-hook` installs the pre-commit and commit-msg hooks.
+- `oczjflow spec render` writes a local, mode-600 copy under `.opencode/tmp`;
+  never commit the rendered file.
+- Publication modes are `public`, `private`, and `summary`; `spec publish`
+  enforces the configured mode.
+- A history rewrite requires a verified `git bundle --all` backup and runs on
+  a mirror. Coordinate with collaborators and forks before force-pushing.
+
 ## Worktrees
 
 Internal workspace worktrees live outside this organization root, scoped by
