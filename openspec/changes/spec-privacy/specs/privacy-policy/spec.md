@@ -26,16 +26,9 @@ NOT create a policy implicitly.
 
 ### Requirement: PRIV-002 — Specification publication modes
 
-The policy MUST support exactly three specification publication modes:
-
-- `public`: sanitized specs are committed and public history is canonical.
-- `private`: specs are not committed; the private annex is canonical and the
-  public repository MAY contain a sanitized summary.
-- `summary`: sanitized summaries are committed under `docs/specs/`; full specs
-  and bindings remain private.
-
-The mode MUST be explicit. An unknown or malformed mode MUST cause policy
-validation to fail rather than silently falling back.
+The policy MUST support exactly three `spec_publication` modes: `public`,
+`private`, and `summary`. The mode MUST be explicit; an unknown or malformed
+mode MUST fail validation. Mode behavior is defined by the scenarios below.
 
 #### Scenario: Public mode permits sanitized specs
 - **GIVEN** `spec_publication: public`
@@ -63,18 +56,9 @@ validation to fail rather than silently falling back.
 
 ### Requirement: PRIV-003 — Data classification
 
-The policy MUST classify content into `public`, `binding`, and `secret`.
-The scanner MUST apply at least these rules:
-
-- secrets: token prefixes, private-key blocks, kubeconfig credential fields
-- local topology: RFC 1918 addresses, loopback-with-port, internal-only domain
-  suffixes, cluster-context patterns
-- local paths: home-directory paths, the configured source root, rendered
-  artifact paths
-- private identity: organization names, repository URLs, usernames, email
-  addresses, cluster names
-- binding artifacts: binding directories, `.env` files, kubeconfigs, rendered
-  specs, private provenance manifests
+The policy MUST classify content as `public`, `binding`, or `secret`. The
+scanner MUST apply the rule classes in PRIV-021 and MUST treat any credential
+value as `secret` regardless of where it appears.
 
 #### Scenario: Binding data is classified separately
 - **GIVEN** a public spec that references `${REGISTRY}`
