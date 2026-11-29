@@ -1,0 +1,57 @@
+name: oczjflow
+version: 1
+description: >
+  oczjflow privacy-aware specification schema. Extends the spec-driven
+  workflow with data classification, private environment bindings, and
+  public-history hygiene.
+
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: >
+      Change proposal with data classification and constitution alignment
+    template: proposal.md
+    instruction: >
+      Create a change proposal. Include a Data Classification section and a
+      Constitution Alignment section assessing this change against all five
+      principles in .specify/memory/constitution.md.
+    requires: []
+
+  - id: specs
+    generates: "specs/**/*.md"
+    template: spec.md
+    instruction: >
+      Write delta specs using ADDED/MODIFIED/REMOVED sections. Use RFC 2119
+      language (MUST/SHALL/SHOULD/MAY) for all requirements and include
+      Given/When/Then scenarios. Never include real hostnames, IP addresses,
+      local paths, organization names, credentials, or cluster contexts in a
+      public spec; use documented placeholders.
+    requires: [proposal]
+
+  - id: design
+    generates: design.md
+    template: design.md
+    instruction: >
+      Document the technical approach. Explain the public-spec/private-binding
+      split, the no-submodule decision for private annexes, pre-commit and CI
+      enforcement, multi-environment bindings, provenance, and the history
+      rewrite procedure with a verified bundle backup.
+    requires: [proposal]
+
+  - id: tasks
+    generates: tasks.md
+    template: tasks.md
+    instruction: >
+      Break the design into implementable tasks with checkboxes. Group related
+      tasks. Add [P] only when a task touches different files from other [P]
+      tasks in the group, has no dependency on prior tasks, and can safely run
+      without ordering constraints. Format: - [ ] N.M [P] description.
+    requires: [specs, design]
+
+apply:
+  requires: [tasks]
+  tracks: tasks.md
+  instruction: >
+    Implement tasks from tasks.md. Check off each task as completed. Run the
+    privacy scanner over staged changes before committing, and verify the
+    change still satisfies the constitution.
