@@ -98,6 +98,19 @@ artifact classes. Rules are configurable, but there is no global disable.
 Check-only is the default; `--fix` requires a mapping and refuses secrets.
 Output never prints a matched secret; JSON includes a redaction marker.
 
+#### Scanner rule classes
+
+- credential material: token prefixes, private-key blocks, kubeconfig
+  credential fields, bearer headers
+- network topology: RFC 1918 addresses, loopback-with-port, configured
+  internal domain suffixes, cluster-context patterns
+- local filesystem: home directories, the configured source root, worktree
+  roots, rendered artifact paths
+- identity: organization names, repository URLs, usernames, email addresses,
+  cluster names and contexts
+- artifacts: binding directories, `.env` files, kubeconfigs, rendered specs,
+  provenance manifests, private annex paths
+
 ### 6. Bindings are per spec and environment
 
 The private annex layout is:

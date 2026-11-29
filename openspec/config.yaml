@@ -1,0 +1,28 @@
+schema: oczjflow
+
+context: |
+  This project follows the oczjflow constitution:
+
+  I. Bash-Only, Dependency-Light
+  II. Additive Compatibility
+  III. Local Artifacts, Committed Contracts
+  IV. Verify With Fixtures
+  V. Token and Secret Isolation
+
+  All changes MUST align with these principles.
+  Full constitution: .specify/memory/constitution.md
+
+rules:
+  proposal:
+    - MUST include a Data Classification section
+    - MUST include Constitution Alignment with PASS or N/A for all five principles
+  specs:
+    - Use RFC 2119 language (MUST/SHALL/SHOULD/MAY)
+    - Use Given/When/Then for all scenarios
+    - Never include real hostnames, paths, organization names, cluster contexts, or credentials
+  design:
+    - Explain the public-spec/private-binding split and the no-submodule decision
+    - Explain pre-commit/CI enforcement and the history rewrite safeguards
+  tasks:
+    - Include scanner, hook, render, publication, and rewrite tests
+    - Keep the existing render/init/status suite green

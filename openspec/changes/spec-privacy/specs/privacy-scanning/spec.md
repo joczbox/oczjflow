@@ -32,21 +32,9 @@ report advisory findings.
 
 ### Requirement: PRIV-021 — Rule classes
 
-The scanner MUST implement rules for at least:
-
-- credential material: known token prefixes, private-key blocks, kubeconfig
-  credential fields, bearer headers
-- network topology: RFC 1918 addresses, loopback addresses with ports,
-  configured internal domain suffixes
-- local filesystem: home directories, the configured source root, worktree
-  roots, rendered artifact paths
-- identity: configured organization names, repository URLs, usernames, email
-  addresses, cluster names and contexts
-- artifacts: binding directories, `.env` files, kubeconfigs, rendered specs,
-  provenance manifests, private annex paths
-
-Rules MUST be configurable in the local policy. The default rules MUST be
-safe for a public repository.
+The scanner MUST implement credential, topology, local-path, identity, and
+artifact rule classes. Rules MUST be configurable in the local policy, and the
+defaults MUST be safe for a public repository. Rule details are in the design.
 
 #### Scenario: Private address
 - **GIVEN** a staged spec containing an RFC 1918 address

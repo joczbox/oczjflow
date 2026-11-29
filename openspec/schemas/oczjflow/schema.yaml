@@ -19,6 +19,8 @@ artifacts:
 
   - id: specs
     generates: "specs/**/*.md"
+    description: >
+      Delta specs describing requirement changes
     template: spec.md
     instruction: >
       Write delta specs using ADDED/MODIFIED/REMOVED sections. Use RFC 2119
@@ -30,6 +32,8 @@ artifacts:
 
   - id: design
     generates: design.md
+    description: >
+      Technical design and architecture decisions
     template: design.md
     instruction: >
       Document the technical approach. Explain the public-spec/private-binding
@@ -40,6 +44,8 @@ artifacts:
 
   - id: tasks
     generates: tasks.md
+    description: >
+      Implementation task checklist
     template: tasks.md
     instruction: >
       Break the design into implementable tasks with checkboxes. Group related
