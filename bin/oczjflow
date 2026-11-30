@@ -60,7 +60,16 @@
 
 set -euo pipefail
 
-OCZJFLOW_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_self=${BASH_SOURCE[0]}
+while [[ -L $_self ]]; do
+  _target=$(readlink "$_self")
+  case $_target in
+    /*) _self=$_target ;;
+    *) _self=$(dirname "$_self")/$_target ;;
+  esac
+done
+OCZJFLOW_ROOT="$(cd "$(dirname "$_self")/.." && pwd)"
+unset _self _target
 TEMPLATE="$OCZJFLOW_ROOT/templates/AGENTS.md.tmpl"
 SRC_ROOT=${OCZJFLOW_SRC_ROOT:-/wip/src}
 # Well-known hosting services, listed in "not found" diagnostics. Bare-name

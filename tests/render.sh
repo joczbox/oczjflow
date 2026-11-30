@@ -31,6 +31,13 @@ GH_FIXTURE=$TMP/github.com/acme
 CB_FIXTURE=$TMP/codeberg.org/acme
 export OCZJFLOW_SRC_ROOT=$TMP
 
+# The installed command is a symlink; resources must resolve from the target.
+ln -sfn "$OCZJFLOW" "$TMP/oczjflow-symlink"
+"$TMP/oczjflow-symlink" gen "$GH_FIXTURE" >"$TMP/symlink.md" 2>&1
+grep -qF '<!-- BEGIN oczjflow -->' "$TMP/symlink.md" \
+  && pass "z1: symlinked binary resolves templates" \
+  || fail "z1: symlinked binary could not resolve templates"
+
 # --- a. GitHub-only token section -----------------------------------------
 "$OCZJFLOW" gen "$GH_FIXTURE" >"$TMP/gh.md"
 "$OCZJFLOW" gen "$CB_FIXTURE" >"$TMP/cb.md"
