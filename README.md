@@ -327,8 +327,9 @@ Ideation and pre-spec planning happen in one org-wide, local-only directory:
 - Files are `plan-NNNN-slug.md` with an org-global four-digit id.
 - One file per effort; revise it in place and append to `## Revision history`.
   There are no `-revised`, `-CORRECTED`, or `-progress` siblings.
-- Front matter records `status`, `target`, `speckit_root`, and the resulting
-  `spec`. Status is `draft`, `ready`, `promoted`, `superseded`, or `abandoned`.
+- Front matter records `status`, `target`, `speckit_root`, `speckit_branch`,
+  and the resulting `spec`. Status is `draft`, `ready`, `promoted`,
+  `superseded`, or `abandoned`.
 - Plans are never committed. Promotion into a committed spec is the durability
   boundary; the spec must not depend on the local plan file.
 
@@ -336,7 +337,7 @@ Ideation and pre-spec planning happen in one org-wide, local-only directory:
 $OCZJFLOW/bin/oczjflow plan new <org> --target <repo|organization> --slug <slug>
 $OCZJFLOW/bin/oczjflow plan list <org> [--status ready]
 $OCZJFLOW/bin/oczjflow plan ready <org> <plan-id>
-$OCZJFLOW/bin/oczjflow plan promote <org> <plan-id>
+$OCZJFLOW/bin/oczjflow plan promote <org> <plan-id> [--create-branch [--base <ref>] | --branch <name>]
 $OCZJFLOW/bin/oczjflow plan link <org> <plan-id> specs/NNN-slug
 ```
 
@@ -349,10 +350,20 @@ A brief separates behaviour from implementation:
 
 `plan promote` resolves the SpecKit root (the org root for a repository layout
 with `.specify`; otherwise the target repository), requires `.specify` to exist,
-and prints the SpecKit sequence. It deliberately tells the agent **not** to pass
-`--number`: omitting it makes `create-new-feature.sh` allocate from the global
-maximum, avoiding duplicate `001-` spec numbers. `plan link` then records the
-spec directory and marks the plan `promoted`.
+and enforces the branch contract: the specification, its plan, its tasks, and
+the implementation all belong on a SpecKit feature branch named `NNN-slug`.
+Promotion refuses `main`, `master`, a detached HEAD, and any branch that does
+not match `NNN-slug`. On `main`, pass `--create-branch` to allocate the next
+global number and create `NNN-<plan-slug>` from the integration branch (or from
+`--base <ref>`); `--branch <name>` selects an existing feature branch. The
+selected branch is recorded as `speckit_branch`.
+
+It deliberately tells the agent **not** to pass `--number`: omitting it makes
+`create-new-feature.sh` allocate from the global maximum, avoiding duplicate
+`001-` spec numbers. `plan link` then records the spec directory and marks the
+plan `promoted` only when the current branch name equals the spec directory's
+basename; it refuses `main` and any mismatch. A specification created on `main`
+therefore cannot be relinked to a feature branch after the fact.
 
 Existing plans are adopted on touch; there is no bulk migration.
 

@@ -395,7 +395,13 @@ assert_not_contains "k18: plain mode has no repo-mode prose" \
 
 # --- l. pre-spec plans in .opencode/plans --------------------------------
 PO=$TMP/gogs/planorg
-mkdir -p "$PO/repo-a/.git"
+mkdir -p "$PO/repo-a"
+git -C "$PO/repo-a" init -q -b main
+git -C "$PO/repo-a" config user.email t@example.com
+git -C "$PO/repo-a" config user.name T
+printf 'fixture\n' >"$PO/repo-a/README.md"
+git -C "$PO/repo-a" add README.md
+git -C "$PO/repo-a" commit -qm init
 "$OCZJFLOW" plan new "$PO" --target repo-a --slug demo --title "Demo feature" \
   >"$TMP/plan-new1.log" 2>&1
 "$OCZJFLOW" plan new "$PO" --target repo-a --slug second \
@@ -425,6 +431,7 @@ created: 2026-11-24
 updated: 2026-11-24
 target: repo-a
 speckit_root: null
+speckit_branch: null
 spec: null
 supersedes: null
 related: []
@@ -485,27 +492,139 @@ grep -q '^status: ready$' "$P1" \
   || fail "l5: promote ignored missing .specify"
 
 mkdir -p "$PO/repo-a/.specify"
-"$OCZJFLOW" plan promote "$PO" 0001 >"$TMP/plan-promote2.log" 2>&1
+"$OCZJFLOW" plan promote "$PO" 0001 >"$TMP/plan-promote-main.log" 2>&1
+if [[ $? -ne 0 ]] && grep -q "refusing to work on 'main'" "$TMP/plan-promote-main.log"; then
+  pass "l5b: promotion refuses the integration branch"
+else
+  fail "l5b: promotion did not refuse main"
+fi
+
+"$OCZJFLOW" plan promote "$PO" 0001 --create-branch >"$TMP/plan-promote2.log" 2>&1
 grep -q 'Do NOT pass --number' "$TMP/plan-promote2.log" \
   && pass "l6: promotion warns against per-short-name numbering" \
   || fail "l6: numbering warning missing"
 grep -q '^speckit_root: repo-a$' "$P1" \
   && pass "l7: plain-mode promotion targets the repository" \
   || fail "l7: speckit_root not recorded"
+if [[ $(git -C "$PO/repo-a" rev-parse --abbrev-ref HEAD) == 001-demo ]] \
+   && grep -q '^speckit_branch: 001-demo$' "$P1" \
+   && grep -q 'created branch 001-demo from main' "$TMP/plan-promote2.log"; then
+  pass "l7b: --create-branch creates and records the feature branch"
+else
+  fail "l7b: feature branch not created or not recorded"
+fi
+grep -q 'oczjflow plan link .* specs/001-demo' "$TMP/plan-promote2.log" \
+  && pass "l7c: promotion ties the link to the branch name" \
+  || fail "l7c: link example does not use the branch name"
 
 mkdir -p "$PO/repo-a/specs/001-demo"
 printf '# Feature Specification: demo\n' >"$PO/repo-a/specs/001-demo/spec.md"
 "$OCZJFLOW" plan link "$PO" 0001 specs/001-demo >"$TMP/plan-link.log" 2>&1
-if grep -q '^status: promoted$' "$P1" && grep -q '^spec: specs/001-demo$' "$P1"; then
+if grep -q '^status: promoted$' "$P1" && grep -q '^spec: specs/001-demo$' "$P1" \
+   && grep -q '^speckit_branch: 001-demo$' "$P1"; then
   pass "l8: link records the spec and promotes the plan"
 else
   fail "l8: promotion not recorded"
 fi
 
+git -C "$PO/repo-a" switch -q main
+"$OCZJFLOW" plan link "$PO" 0001 specs/001-demo >"$TMP/plan-link-main.log" 2>&1
+if [[ $? -ne 0 ]] && grep -q "refusing to work on 'main'" "$TMP/plan-link-main.log"; then
+  pass "l8b: link refuses the integration branch"
+else
+  fail "l8b: link accepted main"
+fi
+
+git -C "$PO/repo-a" switch -q -c 002-other main
+"$OCZJFLOW" plan link "$PO" 0001 specs/001-demo >"$TMP/plan-link-mismatch.log" 2>&1
+if [[ $? -ne 0 ]] \
+   && grep -q "does not match spec directory '001-demo'" "$TMP/plan-link-mismatch.log"; then
+  pass "l8c: link requires the branch to match the spec directory"
+else
+  fail "l8c: mismatched branch accepted"
+fi
+git -C "$PO/repo-a" switch -q 001-demo
+
+sed -i 's/^speckit_branch: 001-demo$/speckit_branch: 002-other/' "$P1"
+"$OCZJFLOW" plan link "$PO" 0001 specs/001-demo >"$TMP/plan-link-recorded.log" 2>&1
+if [[ $? -ne 0 ]] \
+   && grep -q "recorded speckit_branch '002-other'" "$TMP/plan-link-recorded.log"; then
+  pass "l8d: link rejects a spec that does not match the recorded branch"
+else
+  fail "l8d: recorded branch mismatch accepted"
+fi
+sed -i 's/^speckit_branch: 002-other$/speckit_branch: 001-demo/' "$P1"
+
 "$OCZJFLOW" status "$PO" >"$TMP/plan-status.log" 2>&1
 grep -q '^plans: 1 draft, 0 ready, 1 promoted' "$TMP/plan-status.log" \
   && pass "l9: status reports plan counts" \
   || fail "l9: plan counts missing"
+
+P2=$PO/.opencode/plans/plan-0002-second.md
+cat >"$P2" <<'PLAN'
+---
+plan: 0002
+slug: second
+status: draft
+created: 2026-11-24
+updated: 2026-11-24
+target: repo-a
+speckit_root: null
+speckit_branch: null
+spec: null
+supersedes: null
+related: []
+---
+
+# Plan 0002 — second
+
+## Objective
+
+Second outcome.
+
+## Spec Input
+
+### User scenarios
+
+A second story.
+
+## Technical Notes
+
+Approach.
+
+## Revision history
+
+- 2026-11-24 — created.
+PLAN
+"$OCZJFLOW" plan ready "$PO" 0002 >/dev/null 2>&1
+
+git -C "$PO/repo-a" switch -q main
+git -C "$PO/repo-a" branch 003-second main
+"$OCZJFLOW" plan promote "$PO" 0002 --branch 003-second >"$TMP/plan-promote-branch.log" 2>&1
+if [[ $(git -C "$PO/repo-a" rev-parse --abbrev-ref HEAD) == 003-second ]] \
+   && grep -q '^speckit_branch: 003-second$' "$P2"; then
+  pass "l9b: --branch selects and records an existing feature branch"
+else
+  fail "l9b: --branch did not select the existing branch"
+fi
+
+git -C "$PO/repo-a" switch -q --detach main
+"$OCZJFLOW" plan promote "$PO" 0002 >"$TMP/plan-promote-detached.log" 2>&1
+if [[ $? -ne 0 ]] && grep -q 'detached HEAD' "$TMP/plan-promote-detached.log"; then
+  pass "l9c: promotion refuses a detached HEAD"
+else
+  fail "l9c: detached HEAD accepted"
+fi
+git -C "$PO/repo-a" switch -q 003-second
+
+git -C "$PO/repo-a" switch -q main
+mkdir -p "$PO/repo-a/specs/009-existing"
+"$OCZJFLOW" plan promote "$PO" 0002 --create-branch >"$TMP/plan-promote-number.log" 2>&1
+if [[ $(git -C "$PO/repo-a" rev-parse --abbrev-ref HEAD) == 010-second ]]; then
+  pass "l9d: --create-branch allocates after the global specs maximum"
+else
+  fail "l9d: branch number not derived from specs/"
+fi
 
 # repository layout: promotion prefers the org root when it has .specify
 RB=$TMP/gogs/repomode
@@ -560,10 +679,13 @@ Approach.
 - 2026-11-24 — created.
 PLAN
 "$OCZJFLOW" plan ready "$RB" 0001 >/dev/null 2>&1
-"$OCZJFLOW" plan promote "$RB" 0001 >/dev/null 2>&1
-grep -q '^speckit_root: \.$' "$RP" \
-  && pass "l10: repo-mode promotion targets the org root" \
-  || fail "l10: org-root speckit_root not selected"
+"$OCZJFLOW" plan promote "$RB" 0001 --create-branch >/dev/null 2>&1
+if grep -q '^speckit_root: \.$' "$RP" \
+   && grep -q '^speckit_branch: 001-repo-demo$' "$RP"; then
+  pass "l10: repo-mode promotion targets the org root on a feature branch"
+else
+  fail "l10: org-root speckit_root or branch not selected"
+fi
 
 if ! ls "$PO/.opencode/plans" | grep -qvE '^plan-[0-9]{4}-.*\.md$'; then
   pass "l11: only plan-NNNN-slug.md files are created"

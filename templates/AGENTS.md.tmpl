@@ -32,8 +32,17 @@ committed); committed SpecKit specs are the durable record.
   `## Technical Notes`.
 - Lifecycle: `draft` -> `ready` -> `promoted`, or `superseded`/`abandoned`.
 - `oczjflow plan ready` validates the required sections. `oczjflow plan promote`
-  prints the `/speckit.specify` -> `/speckit.plan` -> `/speckit.tasks` sequence
-  for the correct SpecKit root; `oczjflow plan link` records the spec directory.
+  enforces the branch contract and prints the `/speckit.specify` ->
+  `/speckit.plan` -> `/speckit.tasks` sequence for the correct SpecKit root;
+  `oczjflow plan link` records the spec directory.
+- A specification MUST be created and implemented on a SpecKit feature branch
+  named `NNN-slug`. Promotion refuses `main`, `master`, a detached HEAD, and any
+  branch that is not `NNN-slug`. On `main`, use
+  `plan promote ... --create-branch` (allocates the next global number and
+  creates `NNN-<plan-slug>`), or `--branch <name>` to select an existing one.
+- `plan link` requires the current branch to equal the spec directory's
+  basename. Never create a spec on `main` and move it to a feature branch
+  afterwards, and never implement a spec on a branch named after another spec.
 - Never pass a per-short-name `--number` to SpecKit: omit `--number` so
   `create-new-feature.sh` uses the global maximum.
 - In a repository layout, SpecKit runs at the org root (submodules have no

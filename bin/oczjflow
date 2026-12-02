@@ -1011,6 +1011,65 @@ plan_next_id() {
   printf '%04d\n' $((max + 1))
 }
 
+# SpecKit names a feature directory (and the matching git branch) NNN-slug.
+# The number is the global maximum across the SpecKit root's specs/ directory
+# plus one, exactly as .specify/scripts/bash/create-new-feature.sh allocates
+# it. Timestamp-prefixed directories are not sequence numbers.
+plan_feature_number() {
+  local root=$1 d b n max=0
+  for d in "$root"/specs/*/; do
+    [[ -d $d ]] || continue
+    b=${d%/}; b=${b##*/}
+    [[ $b =~ ^[0-9]{3,}- ]] || continue
+    [[ $b =~ ^[0-9]{8}-[0-9]{6}- ]] && continue
+    n=${b%%-*}
+    n=$((10#$n))
+    (( n > max )) && max=$n
+  done
+  printf '%03d\n' $((max + 1))
+}
+
+plan_branch_is_feature() {
+  [[ $1 =~ ^[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*$ ]]
+}
+
+plan_current_branch() {
+  local root=$1 b
+  b=$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null) || return 1
+  printf '%s\n' "$b"
+}
+
+# Fail unless HEAD is an attached SpecKit feature branch. A specification
+# created on main (or on a detached HEAD) would be committed to the
+# integration branch and then implemented on a different branch.
+plan_require_feature_branch() {
+  local root=$1 branch
+  branch=$(plan_current_branch "$root") \
+    || die "cannot read the current branch of $root"
+  case $branch in
+    HEAD)
+      die "detached HEAD in $root: a specification must be created and implemented on a SpecKit feature branch; check out or create one (NNN-slug)" ;;
+    main|master)
+      die "refusing to work on '$branch' in $root: a specification must be created and implemented on a SpecKit feature branch; re-run with --create-branch, or switch to an existing NNN-slug branch" ;;
+  esac
+  plan_branch_is_feature "$branch" \
+    || die "branch '$branch' is not a SpecKit feature branch (expected NNN-slug)"
+  printf '%s\n' "$branch"
+}
+
+plan_require_clean() {
+  local root=$1 dirty
+  dirty=$(git -C "$root" status --porcelain --untracked-files=no)
+  if [[ -n $dirty ]]; then
+    printf '%s\n' "$dirty" >&2
+    die "working tree in $root is not clean; commit or stash changes first"
+  fi
+}
+
+plan_branch_exists() {
+  git -C "$1" show-ref --verify --quiet "refs/heads/$2"
+}
+
 # True when a section has at least one line that is neither blank nor a
 # single-line HTML comment (the template's guidance comments do not count).
 plan_section_has_content() {
@@ -1144,9 +1203,16 @@ plan_ready() {
 }
 
 plan_promote() {
-  local org="" idarg=""
+  local org="" idarg="" create=0 branch="" base=""
   while [[ $# -gt 0 ]]; do
     case $1 in
+      --create-branch) create=1; shift ;;
+      --branch)
+        [[ -n ${2:-} ]] || die "--branch requires a name"
+        branch=$2; shift 2 ;;
+      --base)
+        [[ -n ${2:-} ]] || die "--base requires a revision"
+        base=$2; shift 2 ;;
       -*) die "unknown option: $1" ;;
       *)
         if [[ -z $org ]]; then org=$1
@@ -1155,9 +1221,12 @@ plan_promote() {
         shift ;;
     esac
   done
-  [[ -n $org && -n $idarg ]] || die "usage: oczjflow plan promote <org> <plan-id>"
+  [[ -n $org && -n $idarg ]] || die "usage: oczjflow plan promote <org> <plan-id> [--create-branch [--base <ref>] | --branch <name>]"
+  [[ -z $branch || $create == 0 ]] \
+    || die "--branch and --create-branch are mutually exclusive"
+  [[ -z $base || $create == 1 ]] || die "--base requires --create-branch"
   resolve_org_root "$org"
-  local file id status target root rel
+  local file id status target root rel slug recorded current
   file=$(plan_resolve "$ORG_ROOT" "$idarg")
   id=$(plan_id_of "$file")
   status=$(plan_field "$file" status)
@@ -1179,21 +1248,73 @@ plan_promote() {
   fi
   [[ -d $root/.specify ]] \
     || die "no .specify in $root; install SpecKit there first (specify init)"
+  slug=$(plan_field "$file" slug)
+  [[ $slug =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] \
+    || die "plan $id has an invalid slug: ${slug:-<empty>}"
+  recorded=$(plan_field "$file" speckit_branch)
+  [[ $recorded == null ]] && recorded=""
+
+  if [[ $create == 1 ]]; then
+    plan_require_clean "$root"
+    current=$(plan_current_branch "$root") \
+      || die "cannot read the current branch of $root"
+    case $current in
+      HEAD) die "detached HEAD in $root: check out main before --create-branch" ;;
+    esac
+    if [[ -z $base ]]; then
+      case $current in
+        main|master) base=$current ;;
+        *) die "current branch is '$current'; pass --base main|master to branch from the integration branch" ;;
+      esac
+    fi
+    git -C "$root" rev-parse --verify --quiet "$base^{commit}" >/dev/null \
+      || die "base revision not found: $base"
+    branch="$(plan_feature_number "$root")-$slug"
+    plan_branch_exists "$root" "$branch" \
+      && die "branch '$branch' already exists; pass --branch $branch to use it"
+    git -C "$root" switch -c "$branch" "$base" >/dev/null \
+      || die "cannot create branch '$branch' from '$base' in $root"
+    echo "plan $id: created branch $branch from $base"
+  elif [[ -n $branch ]]; then
+    plan_branch_is_feature "$branch" \
+      || die "branch '$branch' is not a SpecKit feature branch (expected NNN-slug)"
+    plan_branch_exists "$root" "$branch" \
+      || die "branch '$branch' does not exist in $root; pass --create-branch to create it"
+    current=$(plan_current_branch "$root") \
+      || die "cannot read the current branch of $root"
+    if [[ $current != "$branch" ]]; then
+      plan_require_clean "$root"
+      git -C "$root" switch "$branch" >/dev/null \
+        || die "cannot switch $root to '$branch'"
+      echo "plan $id: switched to branch $branch"
+    fi
+  else
+    branch=$(plan_require_feature_branch "$root")
+    if [[ -n $recorded && $recorded != "$branch" ]]; then
+      die "plan $id was promoted for branch '$recorded'; check it out, or pass --branch <name> to change the recorded branch"
+    fi
+  fi
+
   rel=.
   [[ $root != "$ORG_ROOT" ]] && rel=${root#"$ORG_ROOT"/}
   plan_set_field "$file" speckit_root "$rel"
+  plan_set_field "$file" speckit_branch "$branch"
   plan_set_field "$file" updated "$(date +%F)"
   cat <<EOF
 plan $id is ready to promote.
 
-SpecKit root: $root
-Plan brief:   $file
+SpecKit root:   $root
+Feature branch: $branch
+Plan brief:     $file
 
-Run, in order:
+Run, in order (the branch is already checked out):
   cd "$root"
+  git rev-parse --abbrev-ref HEAD    # must print $branch
 
   # 1. Create the specification from the plan's "Spec Input" section only.
   #    Do NOT pass --number: create-new-feature.sh uses the global maximum.
+  #    The feature short name must be '${branch#*-}' so the generated directory
+  #    is specs/$branch, matching the branch.
   /speckit.specify <the "Spec Input" section of $file>
 
   # 2. Generate the technical plan from the brief's technical notes.
@@ -1202,8 +1323,9 @@ Run, in order:
   # 3. Break the plan into tasks.
   /speckit.tasks
 
-  # 4. Record the spec directory (relative to the SpecKit root).
-  oczjflow plan link $org $id specs/NNN-slug
+  # 4. Record the spec directory. Its basename must equal the branch, and
+  #    implementation continues on the same branch.
+  oczjflow plan link $org $id specs/$branch
 EOF
 }
 
@@ -1223,7 +1345,7 @@ plan_link() {
   [[ -n $org && -n $idarg && -n $specdir ]] \
     || die "usage: oczjflow plan link <org> <plan-id> <spec-dir>"
   resolve_org_root "$org"
-  local file rel root
+  local file rel root branch recorded expected
   file=$(plan_resolve "$ORG_ROOT" "$idarg")
   rel=$(plan_field "$file" speckit_root)
   [[ -n $rel && $rel != null ]] \
@@ -1232,10 +1354,23 @@ plan_link() {
   specdir=${specdir%/}
   specdir=${specdir#"$root"/}
   [[ -f $root/$specdir/spec.md ]] || die "no spec.md at $root/$specdir"
+  [[ $specdir == specs/* ]] \
+    || die "spec directory must be under specs/: $specdir"
+  expected=${specdir##*/}
+  plan_branch_is_feature "$expected" \
+    || die "spec directory '$expected' is not a SpecKit feature name (expected NNN-slug)"
+  branch=$(plan_require_feature_branch "$root")
+  [[ $branch == "$expected" ]] \
+    || die "current branch '$branch' does not match spec directory '$expected'; check out '$expected' (implementation must stay on the spec's branch) or move the spec to specs/$branch"
+  recorded=$(plan_field "$file" speckit_branch)
+  if [[ -n $recorded && $recorded != null && $recorded != "$expected" ]]; then
+    die "plan $(plan_id_of "$file") recorded speckit_branch '$recorded' but the spec directory is '$expected'; re-promote with --branch '$expected'"
+  fi
   plan_set_field "$file" status promoted
   plan_set_field "$file" spec "$specdir"
+  plan_set_field "$file" speckit_branch "$branch"
   plan_set_field "$file" updated "$(date +%F)"
-  echo "plan $(plan_id_of "$file"): promoted -> $specdir"
+  echo "plan $(plan_id_of "$file"): promoted -> $specdir (branch $branch)"
   [[ -f $root/$specdir/plan.md ]] \
     || echo "next: run /speckit.plan in $root ($specdir/plan.md is missing)"
 }
@@ -1255,7 +1390,7 @@ usage: oczjflow plan <command> ...
   new <org> --target <repo|organization> --slug <slug> [--title <title>]
   list <org> [--status <status>]
   ready <org> <plan-id>
-  promote <org> <plan-id>
+  promote <org> <plan-id> [--create-branch [--base <ref>] | --branch <name>]
   link <org> <plan-id> <spec-dir>
 EOF
       ;;
