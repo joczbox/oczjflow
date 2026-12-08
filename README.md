@@ -152,8 +152,9 @@ next to a pull-request review.
 ```sh
 $OCZJFLOW/bin/oczjflow worktree add <org> <repo> <slug> \
   [--branch <b> | --new-branch <b> [--base <ref>] | --detach <ref>] [--issue <n>] [--no-open]
+$OCZJFLOW/bin/oczjflow worktree adopt <org> <repo>@<slug> [--session <id>]
 $OCZJFLOW/bin/oczjflow worktree review <org> <repo> <pr> [--branch <name>] [--no-open]
-$OCZJFLOW/bin/oczjflow worktree open <org> <repo>@<slug> [--no-editor]
+$OCZJFLOW/bin/oczjflow worktree open <org> <repo>@<slug> [--editor]
 $OCZJFLOW/bin/oczjflow worktree close <org> <repo>@<slug> [--force] [--delete-session]
 $OCZJFLOW/bin/oczjflow worktree list <org> [--json]
 $OCZJFLOW/bin/oczjflow worktree push <org> <repo>@<slug> [--to-pr]
@@ -180,8 +181,13 @@ Inheritance and isolation:
 - the generated environment under `<worktree-root>/.oczjflow/env/` is sourced by
   the tab after the organization environment and carries the scope role and an
   optional kube profile. A file inside a checkout is never sourced.
-- `worktree open` pins the editor session by ID; `sessions` joins opencode
-  sessions to scopes by directory and reports busy or idle state.
+- `worktree open` prepares the tab as a **shell** and prints the bound editor
+  session ID. It does not launch an editor client: OpenCode sessions live in
+  your existing OpenCode client and are bound with `worktree adopt --session`
+  or by creating the session at the scope directory. `--editor` is an explicit
+  opt-in to launch one in the tab.
+- `sessions` joins opencode sessions to scopes by directory and reports busy or
+  idle state, filtered to the organization and its worktrees.
 - `tabs --worktrees` reconciles tabs by working directory (not by name);
   `--all` includes inactive scopes and `--prune` closes tabs for removed ones.
 

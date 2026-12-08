@@ -1052,18 +1052,31 @@ FAKE
     fail "w6: review scopes collided or were not created"
   fi
 
+  : >"$TMP/fake-log"
   "$OCZJFLOW" worktree open "$WT" repo@demo >"$TMP/w7.log" 2>&1
   if grep -q 'repo@demo' "$TMP/fake-tabs" \
-     && grep -q 'ses_fake' "$WTROOT/.oczjflow/worktrees/repo-demo.json"; then
-    pass "w7: worktree open creates a tab and pins an editor session"
+     && grep -q 'exec bash -l' "$TMP/fake-log" \
+     && ! grep -q 'opencode api post' "$TMP/fake-log"; then
+    pass "w7: worktree open creates a shell tab without launching an editor"
   else
-    fail "w7: worktree open did not create a tab/session"
+    fail "w7: worktree open did not create a shell tab"
   fi
   if grep -q "$WTROOT/.oczjflow/env/repo-demo.sh" "$TMP/fake-log" \
      && ! grep -q "$WTROOT/repo-demo/.opencode/env.sh" "$TMP/fake-log"; then
     pass "w8: the tab bootstrap sources the external scope environment"
   else
     fail "w8: the tab bootstrap did not use the external environment"
+  fi
+
+  : >"$TMP/fake-log"
+  "$OCZJFLOW" worktree add "$WT" repo edit --new-branch feature/edit --no-open \
+    >/dev/null 2>&1
+  "$OCZJFLOW" worktree open "$WT" repo@edit --editor >/dev/null 2>&1
+  if grep -q 'opencode api post' "$TMP/fake-log" \
+     && grep -q 'exec opencode' "$TMP/fake-log"; then
+    pass "w8b: --editor explicitly launches an editor client"
+  else
+    fail "w8b: --editor did not launch an editor client"
   fi
 
   "$OCZJFLOW" tabs "$WT" --worktrees --all >/dev/null 2>&1
@@ -1201,6 +1214,16 @@ JSON
   grep -q 'warning: pull request adds configuration' "$TMP/w20.log" \
     && pass "w20: review warns about repository-provided configuration" \
     || fail "w20: untrusted configuration was not reported"
+
+  git -C "$WR" worktree add -q -b manual "$WTROOT/repo-manual" main
+  "$OCZJFLOW" worktree adopt "$WT" "$WTROOT/repo-manual" --session ses_manual \
+    >/dev/null 2>&1
+  if jq -e '.session_id=="ses_manual" and .role=="dev"' \
+       "$WTROOT/.oczjflow/worktrees/repo-manual.json" >/dev/null 2>&1; then
+    pass "w21: worktree adopt binds an existing worktree and session"
+  else
+    fail "w21: adopt did not record the existing session"
+  fi
 
   unset OCZJFLOW_WORKTREE_ROOT FAKE_LOG FAKE_TABS FAKE_SESSION FAKE_SESSION_ID_FILE FAKE_SESSIONS_FILE
   export PATH=$OLD_PATH

@@ -114,20 +114,24 @@ untrusted code at tab creation.
 **Alternatives considered**: a file inside each worktree (simple, unsafe); one
 organization-wide environment (cannot vary the cluster per scope).
 
-### D7. One editor session per scope, addressed by ID
+### D7. Shell tab and editor session are separate surfaces
 
-**Decision**: Create the editor session with the scope directory as its
-location, record its ID in the registry, and open with
-`opencode <dir> --session <id>`. Titles follow `<repo_slug>@<slug> <role>`.
-Listing uses `opencode api` or `opencode session list --format json` and joins
-on directory.
+**Decision**: The zellij tab is a **shell** with the scope directory and the
+generated environment sourced. The OpenCode session is owned by the user's
+editor client and is bound by directory and session ID. `worktree open` never
+launches or creates an editor client by default; `--editor` is an explicit
+opt-in, and `worktree adopt --session <id>` records an existing session.
 
-**Rationale**: Sessions in worktrees share the canonical project ID; without a
-recorded ID, reopening a tab resumes the latest session in that directory, which
-can be the wrong one. The CLI supports `--session` to continue or create.
+**Rationale**: A tab is for shell commands, builds and logs, and it must not
+compete with the editor client for the same conversation. Launching opencode in
+the tab created a second client, died with the tab, and hid the shell output the
+tab exists to provide. The sessions themselves survive a client exit and remain
+resumable by ID.
 
-**Alternatives considered**: `--continue` (latest, ambiguous); a session per
-repository (loses scope isolation).
+**Alternatives considered**: launching `opencode --session` from the tab
+bootstrap (rejected); creating a session automatically on `worktree open`
+(rejected; the client owns session creation); one tab per editor session
+(rejected; duplicates clients).
 
 ### D8. Tab reconciliation by directory, active-only by default
 

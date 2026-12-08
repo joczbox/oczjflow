@@ -45,7 +45,18 @@ oczjflow worktree add <org> <repo> <slug>
 
 Reserved names: `NNN-*` is spec-backed and requires `--role spec`; `review/*`
 is created only by `worktree review`. A path that exists and is not a
-registered worktree is an error. `--no-open` skips tab and editor creation.
+registered worktree is an error. `--no-open` skips tab creation and does not
+launch an editor.
+
+### `worktree adopt`
+
+```text
+oczjflow worktree adopt <org> <repo>@<slug> [--session <id>]
+```
+
+Records an existing, pre-oczjflow worktree in the registry, derives its role
+from the branch, and generates its environment and overlay. `--session` binds
+an existing editor session ID to the scope; it does not launch a client.
 
 ### `worktree review`
 
@@ -62,14 +73,14 @@ explicit push. A dirty existing review worktree is never reset without
 ### `worktree open`
 
 ```text
-oczjflow worktree open <org> <scope> [--session] [--no-editor]
+oczjflow worktree open <org> <scope> [--editor]
 ```
 
-Ensures the tab exists with the scope directory, regenerates the environment
-and overlay when their digests are stale, and starts or resumes the recorded
-editor session with `opencode <dir> --session <id>`. `--session` forces a child
-zellij session instead of a tab. `--no-editor` prepares the tab and prints the
-command without launching the editor.
+Ensures the tab exists **as a shell** with the scope directory, regenerates the
+environment and overlay when their digests are stale, and prints the bound
+editor session ID. It does not launch or create an editor client; the session
+is resumed in the user's OpenCode client. `--editor` explicitly launches a
+client in the tab (opt-in).
 
 ### `worktree close`
 

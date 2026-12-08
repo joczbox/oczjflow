@@ -35,9 +35,10 @@ oczjflow tabs example-org --worktrees
 Expected:
 
 - two directories below `/wip/worktrees/<host>/example-org/`, one per scope;
-- two tabs named `example-repo@telemetry` and `example-repo@pr-4242`;
-- two editor sessions with distinct titles and the scope directories as their
-  locations;
+- two tabs named `example-repo@telemetry` and `example-repo@pr-4242`, both
+  shell tabs with the scope directories as their cwd;
+- the existing editor sessions remain bound to those directories (resume them
+  in your OpenCode client; the tabs do not launch a client);
 - `git -C <dev-scope> status` and `git -C <review-scope> status` show only their
   own changes; neither branch is checked out in the other.
 

@@ -626,7 +626,7 @@ kdl_escape() {
 # Ensure tabs for scopes below the worktree root. Active scopes only unless
 # --all is given; --prune closes tabs whose scope is gone.
 worktree_reconcile_tabs() { # all prune
-  local all=$1 prune=$2 repo rs path branch head canonical flags slug file role sid tab env name
+  local all=$1 prune=$2 repo rs path branch head canonical flags slug file role sid tab env name tab_name
   local root panes pane cwd known
   root=$(worktree_root)
   while IFS= read -r repo; do
@@ -638,7 +638,8 @@ worktree_reconcile_tabs() { # all prune
       file=$(worktree_registry_file "$rs" "$slug")
       role=$(worktree_scope_role "$file" "$branch")
       sid=$(worktree_registry_read "$file" session_id); [[ $sid == null ]] && sid=""
-      tab=$(worktree_tab_for_path "$path")
+      tab_name=$(worktree_tab_name "$rs" "$slug")
+      tab=$(worktree_tab_for_path "$path" "$tab_name")
       if (( all == 0 )) && [[ -z $tab && -z $sid ]] \
          && [[ $(worktree_registry_read "$file" active) != true ]]; then
         continue
@@ -1121,24 +1122,37 @@ worktree_tab_name() {
   printf '%s@%s\n' "$1" "$2"
 }
 
-worktree_tab_for_path() {
-  local path=$1 out
+worktree_tab_for_path() { # path [expected-name]
+  local path=$1 name=${2:-} out tab
   command -v zellij >/dev/null || return 0
   out=$(zellij --session "$SESSION" action list-panes -t -j 2>/dev/null) || return 0
-  [[ $out == \[* ]] || return 0
-  jq -r --arg p "$path" \
-    '.[] | select((.is_plugin|not) and ((.pane_cwd // .cwd // "") == $p)) | .tab_name' \
-    <<<"$out" | head -n1
+  if [[ $out == \[* ]]; then
+    tab=$(jq -r --arg p "$path" \
+      '.[] | select((.is_plugin|not) and ((.pane_cwd // .cwd // "") == $p)) | .tab_name' \
+      <<<"$out" | head -n1)
+  fi
+  # A pane whose process has exited (or is not a shell) may have no cwd.
+  # Fall back to the deterministic tab name.
+  if [[ -z ${tab:-} && -n $name ]]; then
+    tab=$(zellij --session "$SESSION" action query-tab-names 2>/dev/null \
+      | grep -xF -- "$name" | head -n1)
+  fi
+  printf '%s\n' "${tab:-}"
 }
 
-worktree_tab_id_for_path() {
-  local path=$1 out
+worktree_tab_id_for_path() { # path [expected-name]
+  local path=$1 name=${2:-} out tab_id
   command -v zellij >/dev/null || return 0
   out=$(zellij --session "$SESSION" action list-panes -t -j 2>/dev/null) || return 0
   [[ $out == \[* ]] || return 0
-  jq -r --arg p "$path" \
+  tab_id=$(jq -r --arg p "$path" \
     '.[] | select((.is_plugin|not) and ((.pane_cwd // .cwd // "") == $p)) | .tab_id' \
-    <<<"$out" | head -n1
+    <<<"$out" | head -n1)
+  if [[ -z ${tab_id:-} && -n $name ]]; then
+    tab_id=$(jq -r --arg n "$name" \
+      '.[] | select(.tab_name == $n) | .tab_id' <<<"$out" | head -n1)
+  fi
+  printf '%s\n' "${tab_id:-}"
 }
 
 worktree_registry_dir() {
@@ -1294,7 +1308,7 @@ worktree_ensure_tab() { # repo_slug slug path env [session_id]
   local repo_slug=$1 slug=$2 path=$3 env=$4 sid=${5:-}
   local name existing bootstrap
   name=$(worktree_tab_name "$repo_slug" "$slug")
-  existing=$(worktree_tab_for_path "$path")
+  existing=$(worktree_tab_for_path "$path" "$name")
   if [[ -n $existing ]]; then printf '%s\n' "$existing"; return 0; fi
   bootstrap=$(worktree_bootstrap "$env" "$path" "$sid")
   command -v zellij >/dev/null || return 1
@@ -1303,9 +1317,9 @@ worktree_ensure_tab() { # repo_slug slug path env [session_id]
   printf '%s\n' "$name"
 }
 
-worktree_close_tab() { # path
-  local path=$1 tab_id
-  tab_id=$(worktree_tab_id_for_path "$path")
+worktree_close_tab() { # path [expected-name]
+  local path=$1 name=${2:-} tab_id
+  tab_id=$(worktree_tab_id_for_path "$path" "$name")
   [[ -n $tab_id ]] || return 0
   zellij --session "$SESSION" action close-tab -t "$tab_id" >/dev/null 2>&1 || true
 }
@@ -1377,9 +1391,9 @@ worktree_scope_role() { # file branch
   printf '%s\n' "$role"
 }
 
-worktree_scope_open() { # repo_slug slug path role [editor]
-  local repo_slug=$1 slug=$2 path=$3 role=$4 editor=${5:-1}
-  local file env sid title tab kube untrusted
+worktree_scope_open() { # repo_slug slug path role [launch_editor]
+  local repo_slug=$1 slug=$2 path=$3 role=$4 launch=${5:-0}
+  local file env sid title tab kube untrusted launch_sid=""
   file=$(worktree_registry_file "$repo_slug" "$slug")
   untrusted=$(worktree_registry_read "$file" untrusted)
   if [[ $untrusted == true ]]; then
@@ -1391,7 +1405,9 @@ worktree_scope_open() { # repo_slug slug path role [editor]
   worktree_build_overlay >/dev/null || return 1
   sid=$(worktree_registry_read "$file" session_id)
   [[ $sid == null ]] && sid=""
-  if (( editor == 1 )); then
+  # OpenCode sessions belong to the user's editor client, not to the shell
+  # tab. Only an explicit --editor launch creates or resumes one here.
+  if (( launch == 1 )); then
     if [[ -z $sid ]]; then
       title="$repo_slug@$slug $role"
       sid=$(worktree_session_create "$path" "$title") || sid=""
@@ -1399,9 +1415,10 @@ worktree_scope_open() { # repo_slug slug path role [editor]
     if [[ -n $sid ]]; then
       worktree_registry_merge "$file" \
         "$(jq -cn --arg s "$sid" '{session_id:$s}')" || true
+      launch_sid=$sid
     fi
   fi
-  tab=$(worktree_ensure_tab "$repo_slug" "$slug" "$path" "$env" "$sid") || {
+  tab=$(worktree_ensure_tab "$repo_slug" "$slug" "$path" "$env" "$launch_sid") || {
     echo "warning: could not ensure a zellij tab for $repo_slug@$slug" >&2
     echo "         run: oczjflow tabs $ORG_ARG --worktrees" >&2
     printf '%s\n' "$path"
@@ -1410,7 +1427,11 @@ worktree_scope_open() { # repo_slug slug path role [editor]
   worktree_registry_merge "$file" '{"active":true}' >/dev/null 2>&1 || true
   echo "scope: $repo_slug@$slug"
   echo "path:  $path"
-  echo "tab:   $tab${sid:+ (session $sid)}"
+  echo "tab:   $tab (shell)"
+  if [[ -n $sid ]]; then
+    echo "editor session: $sid"
+    echo "  resume it in your OpenCode client; the tab is a shell"
+  fi
   echo "attach: zellij attach $SESSION"
   printf '%s\n' "$path"
 }
@@ -1423,7 +1444,7 @@ worktree_scope_close() { # repo_slug slug path role force delete_session keep_wo
   file=$(worktree_registry_file "$repo_slug" "$slug")
   sid=$(worktree_registry_read "$file" session_id)
   [[ $sid == null ]] && sid=""
-  worktree_close_tab "$path"
+  worktree_close_tab "$path" "$(worktree_tab_name "$repo_slug" "$slug")"
   if (( del == 1 )); then worktree_session_delete "$sid"; fi
   if (( keep == 1 )); then
     echo "kept worktree: $path"
@@ -1458,7 +1479,7 @@ worktree_repo_for_slug() { # repo_slug
 }
 
 worktree_status_lines() {
-  local repo rs rec path branch head canonical flags slug role file sid tab env cfg state drift
+  local repo rs rec path branch head canonical flags slug role file sid tab env cfg state drift tab_name
   while IFS= read -r repo; do
     [[ -n $repo ]] || continue
     rs=$(worktree_repo_slug "$repo")
@@ -1469,7 +1490,8 @@ worktree_status_lines() {
       file=$(worktree_registry_file "$rs" "$slug")
       role=$(worktree_scope_role "$file" "$branch")
       sid=$(worktree_registry_read "$file" session_id); [[ $sid == null ]] && sid=""
-      tab=$(worktree_tab_for_path "$path")
+      tab_name=$(worktree_tab_name "$rs" "$slug")
+      tab=$(worktree_tab_for_path "$path" "$tab_name")
       env=$(worktree_env_file "$rs" "$slug")
       cfg=$(worktree_overlay_config)
       state="tab ${tab:-missing}, session ${sid:-none}"
@@ -1496,7 +1518,7 @@ cmd_worktree_list() {
   done
   [[ -n $org ]] || die "usage: oczjflow worktree list <org> [--repo <repo>] [--json]"
   resolve_org_root "$org"
-  local repos tmp rs rec path branch head canonical flags slug role file sid tab dirty active state
+  local repos tmp rs rec path branch head canonical flags slug role file sid tab dirty active state tab_name
   tmp=$(mktemp)
   if [[ -n $repo ]]; then repos=$repo; else repos=$(list_repos); fi
   if (( json == 0 )); then
@@ -1516,7 +1538,9 @@ cmd_worktree_list() {
       fi
       sid=""; [[ -n $file ]] && sid=$(worktree_registry_read "$file" session_id)
       [[ $sid == null ]] && sid=""
-      tab=$(worktree_tab_for_path "$path")
+      tab_name=""
+      [[ -n $slug ]] && tab_name=$(worktree_tab_name "$rs" "$slug")
+      tab=$(worktree_tab_for_path "$path" "$tab_name")
       dirty=0
       [[ -n $(git -C "$path" status --porcelain 2>/dev/null | head -1) ]] && dirty=1
       active=0
@@ -1670,7 +1694,7 @@ cmd_worktree_add() {
     echo "path:    $path"
     echo "branch:  ${branch:-detached}"
   else
-    worktree_scope_open "$rs" "$slug" "$path" "$role" 1 >/dev/null
+    worktree_scope_open "$rs" "$slug" "$path" "$role" 0 >/dev/null
     echo "created: $rs@$slug"
     echo "path:    $path"
     echo "branch:  ${branch:-detached}"
@@ -1691,6 +1715,8 @@ worktree_default_base() { # repo path
 cmd_worktree_review() {
   local org="" repo="" pr="" branch="" remote="origin" no_open=0 force=0
   local repo_path rs slug path ref sha head_branch untrusted="" f
+  local push_remote="" owner="" owner_lc="" name="" url="" _
+  local file prev_sid prev_kube prev_active
   while [[ $# -gt 0 ]]; do
     case $1 in
       --branch) branch=${2:-}; shift 2 ;;
@@ -1715,6 +1741,13 @@ cmd_worktree_review() {
   slug="pr-$pr"
   path=$(worktree_scope_path "$rs" "$slug")
   branch=${branch:-review/pr-$pr}
+  file=$(worktree_registry_file "$rs" "$slug")
+  prev_sid=$(worktree_registry_read "$file" session_id)
+  [[ $prev_sid == null ]] && prev_sid=""
+  prev_kube=$(worktree_registry_read "$file" kube_profile)
+  [[ $prev_kube == null ]] && prev_kube=""
+  prev_active=$(worktree_registry_read "$file" active)
+  [[ $prev_active == true ]] || prev_active=false
 
   if git -C "$repo_path" rev-parse --verify --quiet "refs/pull/$pr/head" >/dev/null; then
     sha=$(git -C "$repo_path" rev-parse "refs/pull/$pr/head")
@@ -1725,8 +1758,20 @@ cmd_worktree_review() {
   fi
   head_branch=""
   if command -v gh >/dev/null 2>&1; then
-    head_branch=$(gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null || true)
+    head_branch=$(cd "$repo_path" && gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null) \
+      || head_branch=""
+    owner=$(cd "$repo_path" && gh pr view "$pr" --json headRepositoryOwner --jq .headRepositoryOwner.login 2>/dev/null) \
+      || owner=""
   fi
+  # Prefer a configured remote that points at the pull request's head
+  # repository (a fork), so a review fix is pushed to the right place.
+  if [[ -n $owner ]]; then
+    owner_lc=${owner,,}
+    while read -r name url _; do
+      [[ ${url,,} == *"/$owner_lc/"* ]] && { push_remote=$name; break; }
+    done < <(git -C "$repo_path" remote -v)
+  fi
+  push_remote=${push_remote:-$remote}
 
   if [[ -d $path ]]; then
     if [[ -n $(git -C "$path" status --porcelain 2>/dev/null | head -1) && $force != 1 ]]; then
@@ -1742,13 +1787,17 @@ cmd_worktree_review() {
   fi
 
   worktree_registry_merge "$(worktree_registry_file "$rs" "$slug")" "$(
-    jq -cn --arg path "$path" --arg branch "$branch" --arg remote "$remote" \
+    jq -cn --arg path "$path" --arg branch "$branch" --arg remote "$push_remote" \
       --arg head_branch "$head_branch" --arg created "$(date +%F)" \
+      --arg session "$prev_sid" --arg kube "$prev_kube" \
+      --argjson prev_active "$prev_active" \
       --argjson open "$([[ $no_open == 0 ]] && echo true || echo false)" '
       {path:$path, role:"review", branch:$branch, pr:'"$pr"',
        issue:null, base:null, push_remote:$remote,
        push_branch:(if $head_branch=="" then null else $head_branch end),
-       session_id:null, kube_profile:null, created:$created, active:$open}' )"
+       session_id:(if $session=="" then null else $session end),
+       kube_profile:(if $kube=="" then null else $kube end),
+       created:$created, active:($open or $prev_active), untrusted:false}' )"
 
   while IFS= read -r f; do
     case $f in
@@ -1766,24 +1815,26 @@ cmd_worktree_review() {
     worktree_build_env "$rs" "$slug" review "" >/dev/null
     worktree_build_overlay >/dev/null
   else
-    worktree_scope_open "$rs" "$slug" "$path" review 1 >/dev/null
+    worktree_scope_open "$rs" "$slug" "$path" review 0 >/dev/null
   fi
   echo "review: $rs@$slug"
   echo "path:   $path"
   echo "branch: $branch"
+  [[ -n $head_branch ]] && echo "push:   $push_remote/$head_branch"
 }
 
 cmd_worktree_open() {
-  local org="" scope="" child=0 editor=1
+  local org="" scope="" child=0 editor=0
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --session) child=1; shift ;;
+      --editor) editor=1; shift ;;
       --no-editor) editor=0; shift ;;
+      --session) child=1; shift ;;
       -*) die "unknown option: $1" ;;
       *) if [[ -z $org ]]; then org=$1; elif [[ -z $scope ]]; then scope=$1; else die "unexpected argument: $1"; fi; shift ;;
     esac
   done
-  [[ -n $org && -n $scope ]] || die "usage: oczjflow worktree open <org> <repo>@<slug> [--session] [--no-editor]"
+  [[ -n $org && -n $scope ]] || die "usage: oczjflow worktree open <org> <repo>@<slug> [--editor]"
   resolve_org_root "$org"
   worktree_resolve "$scope"
   local rs file role
@@ -1895,6 +1946,10 @@ cmd_sessions() {
   local data id dir state title scope base rs repo path
   data=$(worktree_sessions_json)
   [[ -n $data ]] || data='[]'
+  data=$(jq -c --arg org "$ORG_ROOT" --arg wr "$(worktree_root)" '
+    [.[] | select(((.directory // "") as $d |
+      ($d == $org) or ($d | startswith($org + "/")) or ($d | startswith($wr + "/"))))]' \
+    <<<"$data" 2>/dev/null) || data='[]'
   if (( json == 1 )); then
     printf '%s\n' "$data" | jq .
     return 0
@@ -1920,12 +1975,63 @@ cmd_sessions() {
              <<<"$data" 2>/dev/null)
 }
 
+cmd_worktree_adopt() {
+  local org="" scope="" session=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --session) session=${2:-}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) if [[ -z $org ]]; then org=$1; elif [[ -z $scope ]]; then scope=$1; else die "unexpected argument: $1"; fi; shift ;;
+    esac
+  done
+  [[ -n $org && -n $scope ]] || die "usage: oczjflow worktree adopt <org> <repo>@<slug> [--session <id>]"
+  resolve_org_root "$org"
+  worktree_resolve "$scope"
+  local rs file branch role pr="null" head
+  rs=$(worktree_repo_slug "$WORKTREE_REPO")
+  [[ -d $WORKTREE_PATH ]] || die "worktree not found: $WORKTREE_PATH"
+  if ! worktree_records "$ORG_ROOT/$WORKTREE_REPO" \
+       | awk -F'|' -v p="$WORKTREE_PATH" '$1==p{f=1} END{exit !f}'; then
+    die "path is not a registered git worktree: $WORKTREE_PATH"
+  fi
+  branch=$(git -C "$WORKTREE_PATH" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  [[ $branch == HEAD ]] && branch=""
+  role=$(worktree_kind "$branch")
+  if [[ $branch =~ ^review/pr-([0-9]+)$ ]]; then pr=${BASH_REMATCH[1]}; fi
+  head=$(git -C "$WORKTREE_PATH" rev-parse HEAD 2>/dev/null || true)
+  file=$(worktree_registry_file "$rs" "$WORKTREE_SLUG")
+  if [[ -f $file ]]; then
+    if [[ -n $session ]]; then
+      worktree_registry_merge "$file" \
+        "$(jq -cn --arg s "$session" '{session_id:$s}')" || true
+    fi
+    echo "already adopted: $rs@$WORKTREE_SLUG"
+    return 0
+  fi
+  worktree_registry_merge "$file" "$(
+    jq -cn --arg path "$WORKTREE_PATH" --arg role "$role" --arg branch "$branch" \
+      --arg head "$head" --arg session "$session" --arg created "$(date +%F)" \
+      --argjson pr "$pr" '
+      {path:$path, role:$role, branch:(if $branch=="" then null else $branch end),
+       pr:$pr, issue:null, base:null, push_remote:null, push_branch:null,
+       session_id:(if $session=="" then null else $session end),
+       kube_profile:null, created:$created, active:false}' )" \
+    || die_code 3 "cannot write scope registry"
+  worktree_build_env "$rs" "$WORKTREE_SLUG" "$role" "" >/dev/null
+  worktree_build_overlay >/dev/null
+  echo "adopted: $rs@$WORKTREE_SLUG"
+  echo "path:    $WORKTREE_PATH"
+  echo "branch:  ${branch:-detached}"
+  [[ -n $session ]] && echo "session: $session"
+}
+
 cmd_worktree() {
   local sub=${1:-}
   if [[ $# -gt 0 ]]; then shift; fi
   case $sub in
     list) cmd_worktree_list "$@" ;;
     add) cmd_worktree_add "$@" ;;
+    adopt) cmd_worktree_adopt "$@" ;;
     review) cmd_worktree_review "$@" ;;
     open) cmd_worktree_open "$@" ;;
     close) cmd_worktree_close "$@" ;;
@@ -1936,8 +2042,9 @@ cmd_worktree() {
 usage: oczjflow worktree <command> ...
   list <org> [--repo <repo>] [--json]
   add <org> <repo> <slug> [--branch <b>|--new-branch <b>|--detach <ref>] [--base <ref>] [--issue <n>] [--no-open]
+  adopt <org> <repo>@<slug> [--session <id>]
   review <org> <repo> <pr> [--branch <name>] [--remote <r>] [--no-open]
-  open <org> <repo>@<slug> [--session] [--no-editor]
+  open <org> <repo>@<slug> [--editor]
   close <org> <repo>@<slug> [--force] [--delete-session] [--keep-worktree]
   env <org> <repo>@<slug>
   push <org> <repo>@<slug> [--remote <r>] [--to-pr]

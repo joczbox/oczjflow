@@ -78,9 +78,11 @@ Rules:
   trees.
 - Each worktree MUST have a distinct branch; Git forbids checking out the same
   branch in two worktrees.
-- A worktree IS a scope. It gets its own tab (`<repo-slug>@<slug>`), editor
-  session, generated environment and inherited overlay. Use its tab; do not
-  share the repository tab's working directory.
+- A worktree IS a scope. It gets its own shell tab (`<repo-slug>@<slug>`),
+  generated environment and inherited overlay. OpenCode sessions live in your
+  editor client and are bound to the scope directory; the tab is for commands
+  and logs, not a second editor client. Use its tab; do not share the
+  repository tab's working directory.
 - Branch classes: spec `NNN-slug` (required by `plan link`), development
   `dev/<slug>` or an existing upstream name, review `review/pr-<n>`. A new
   development branch with no upstream pushes to `origin`.

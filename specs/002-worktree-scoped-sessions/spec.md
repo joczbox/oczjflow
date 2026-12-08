@@ -13,15 +13,17 @@
 ### Session 2026-12-08
 
 - Q: When a development scope uses a newly created `dev/<slug>` branch that has no upstream, which remote should an explicit push target by default? → A: `origin`.
+- Q: Should opening a scope launch the editor client inside its terminal tab? → A: No. The terminal tab is a shell for commands and logs; editor sessions live in the user's editor client and are bound to the scope directory and session ID.
 
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Develop and review in parallel (Priority: P1)
 
 A developer keeps a feature branch checked out in one work scope and a pull
-request checked out in another. Each scope has its own directory, branch,
-terminal tab and editor session. Switching between them is a single navigation
-action, and neither scope can see or disturb the other's uncommitted work.
+request checked out in another. Each scope has its own directory, branch and
+terminal tab, plus an editor session bound to that directory. Switching between
+them is a single navigation action, and neither scope can see or disturb the
+other's uncommitted work.
 
 **Why this priority**: This is the core need. Without it, review and development
 must take turns in one checkout, or the reviewer must use indirect commands
@@ -29,14 +31,14 @@ against a directory the editor session does not own.
 
 **Independent Test**: For one repository, create a development scope on a
 feature branch and a review scope on a pull request. Verify that both exist at
-distinct paths with distinct branches and editor sessions, make a change in
+distinct paths with distinct branches and bound editor sessions, make a change in
 each, and confirm the changes never appear in the other scope.
 
 **Acceptance Scenarios**:
 
 1. **Given** a repository with a development scope, **When** a review scope is
    created for a pull request, **Then** both scopes exist at distinct paths with
-   distinct branches and distinct editor sessions.
+   distinct branches and distinct bound editor sessions.
 2. **Given** two active scopes for the same repository, **When** the user
    switches between them, **Then** each shows its own branch and uncommitted
    changes, and neither shows the other's.
@@ -161,7 +163,7 @@ push behaviour.
 ### Functional Requirements
 
 - **FR-001**: A work scope MUST be identified by organization, repository, and a
-  scope slug. Its directory, terminal tab, and editor session title MUST be
+  scope slug. Its directory, terminal tab, and optional editor session title MUST be
   derived deterministically from those values, and the slug MUST be independent
   of the branch name.
 - **FR-002**: Scope discovery MUST use the repository's worktree records as the
@@ -186,9 +188,11 @@ push behaviour.
   commands, skills, plugins, and external tool connections through a generated
   overlay outside the checkout. Checked-out content MUST NOT be able to replace
   or extend that overlay.
-- **FR-008**: Each scope MUST have one editor session rooted at the scope
-  directory. Opening a scope MUST start or resume that specific session, and
-  listing MUST show the scope, directory, and busy or idle state.
+- **FR-008**: Each scope MAY have one editor session rooted at the scope
+  directory, managed by the user's editor client. Opening a scope MUST prepare
+  its terminal tab as a shell and MUST NOT launch or create an editor client.
+  Listing MUST show the scope, directory, bound session, and busy or idle
+  state.
 - **FR-009**: Closing a scope MUST remove its terminal tab and metadata, MUST
   remove the worktree only when clean or explicitly forced, and MUST keep the
   editor session unless deletion is explicitly requested.

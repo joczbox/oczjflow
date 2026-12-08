@@ -8,8 +8,9 @@
 
 Introduce a worktree-backed **work scope** as the unit of parallel work in an
 organization. A scope is derived from git worktree records, addressed as
-`<repo-slug>@<slug>`, and served by one zellij tab and one opencode session
-rooted at its directory. A generated ancestor overlay at the worktree root gives
+`<repo-slug>@<slug>`, and served by a zellij shell tab rooted at its directory;
+the user's editor client binds an optional OpenCode session to the same
+directory. A generated ancestor overlay at the worktree root gives
 every scope the organization instructions, agents, commands, skills, plugins
 and MCP configuration. A generated environment file outside the checkout adds
 the scope role and cluster profile. Branch classes distinguish SpecKit
