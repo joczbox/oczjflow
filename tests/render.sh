@@ -897,6 +897,315 @@ KUBE
   fi
 fi
 
+# --- w. worktree scopes ---------------------------------------------------
+if command -v jq >/dev/null; then
+  WT=$TMP/github.com/wtorg
+  WR=$WT/repo
+  WTROOT=$TMP/wtroot
+  mkdir -p "$WR/.specify" "$WT/.opencode/plugins" "$TMP/fakebin"
+  git -C "$WR" init -q -b main
+  git -C "$WR" config user.email t@example.com
+  git -C "$WR" config user.name T
+  printf 'fixture\n' >"$WR/README.md"
+  git -C "$WR" add README.md
+  git -C "$WR" commit -qm init
+  git init -q --bare "$TMP/wt-remote.git"
+  git -C "$WR" remote add origin "$TMP/wt-remote.git"
+  git -C "$WR" push -q origin main
+  printf '# Worktree org\n' >"$WT/AGENTS.md"
+  printf 'export const x = 1\n' >"$WT/.opencode/plugins/p.ts"
+  cat >"$WT/opencode.json" <<'JSON'
+{"$schema":"https://opencode.ai/config.json","plugin":["./.opencode/plugins/p.ts"]}
+JSON
+
+  cat >"$TMP/fakebin/zellij" <<'FAKE'
+#!/usr/bin/env bash
+echo "zellij $*" >>"${FAKE_LOG:-/dev/null}"
+if [[ ${1:-} == list-sessions ]]; then
+  [[ -n ${FAKE_SESSION:-} ]] && echo "$FAKE_SESSION"
+  exit 0
+fi
+if [[ ${1:-} == --session ]]; then shift 2; fi
+[[ ${1:-} == action ]] || exit 0
+shift
+case ${1:-} in
+  query-tab-names) cut -d'|' -f1 "$FAKE_TABS" 2>/dev/null ;;
+  new-tab)
+    shift; name=""; cwd=""
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        --name) name=$2; shift 2 ;;
+        --cwd) cwd=$2; shift 2 ;;
+        --) shift; break ;;
+        *) shift ;;
+      esac
+    done
+    id=$(($(wc -l <"$FAKE_TABS" 2>/dev/null || echo 0) + 1))
+    echo "$name|$cwd|$id" >>"$FAKE_TABS"
+    echo "$id"
+    ;;
+  list-panes)
+    if [[ -s $FAKE_TABS ]]; then
+      jq -R -s 'split("\n") | map(select(length>0) | split("|") |
+        {tab_name:.[0], pane_cwd:.[1], tab_id:(.[2]|tonumber), is_plugin:false})' \
+        "$FAKE_TABS"
+    else
+      echo '[]'
+    fi
+    ;;
+  close-tab)
+    shift; id=""
+    while [[ $# -gt 0 ]]; do case $1 in -t) id=$2; shift 2 ;; *) shift ;; esac; done
+    if [[ -n $id ]]; then
+      awk -F'|' -v id="$id" '$3!=id' "$FAKE_TABS" >"$FAKE_TABS.tmp" \
+        && mv "$FAKE_TABS.tmp" "$FAKE_TABS"
+    fi
+    ;;
+esac
+FAKE
+  cat >"$TMP/fakebin/opencode" <<'FAKE'
+#!/usr/bin/env bash
+echo "opencode $*" >>"${FAKE_LOG:-/dev/null}"
+if [[ ${1:-} == api ]]; then
+  shift
+  case ${1:-} in
+    post)
+      if [[ ${2:-} == /api/session ]]; then
+        n=$(cat "$FAKE_SESSION_ID_FILE" 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" >"$FAKE_SESSION_ID_FILE"
+        echo "{\"data\":{\"id\":\"ses_fake$n\"}}"
+      fi
+      ;;
+    get)
+      if [[ ${2:-} == /api/session ]]; then
+        cat "$FAKE_SESSIONS_FILE" 2>/dev/null || echo '{"data":[]}'
+      else
+        echo '{"data":[]}'
+      fi
+      ;;
+    delete) : ;;
+  esac
+fi
+exit 0
+FAKE
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/fakebin/gh"
+  chmod +x "$TMP/fakebin/zellij" "$TMP/fakebin/opencode" "$TMP/fakebin/gh"
+  : >"$TMP/fake-tabs"
+  : >"$TMP/fake-log"
+  OLD_PATH=$PATH
+  export PATH="$TMP/fakebin:$PATH"
+  export FAKE_LOG="$TMP/fake-log" FAKE_TABS="$TMP/fake-tabs"
+  export FAKE_SESSION='github.com:wtorg' FAKE_SESSION_ID_FILE="$TMP/fake-sid"
+  export FAKE_SESSIONS_FILE="$TMP/fake-sessions.json"
+  export OCZJFLOW_WORKTREE_ROOT=$WTROOT
+
+  "$OCZJFLOW" worktree add "$WT" repo demo --new-branch feature/demo \
+    --base main --no-open >"$TMP/w1.log" 2>&1
+  if [[ -d $WTROOT/repo-demo \
+     && -f $WTROOT/.oczjflow/worktrees/repo-demo.json \
+     && -f $WTROOT/opencode.json \
+     && $(stat -c %a "$WTROOT/.oczjflow/env/repo-demo.sh") == 600 ]] \
+     && [[ $(git -C "$WTROOT/repo-demo" rev-parse --abbrev-ref HEAD) == feature/demo ]]; then
+    pass "w1: worktree add creates the scope, registry, env and overlay"
+  else
+    fail "w1: worktree add did not create the expected scope"
+  fi
+
+  "$OCZJFLOW" worktree list "$WT" --json >"$TMP/w2.json" 2>&1
+  if jq -e '.[] | select(.scope=="repo@demo" and .role=="dev" and .branch=="feature/demo" and .active==false)' \
+       "$TMP/w2.json" >/dev/null 2>&1; then
+    pass "w2: worktree list reports the scope as inactive JSON"
+  else
+    fail "w2: worktree list JSON did not report repo@demo"
+  fi
+
+  "$OCZJFLOW" worktree add "$WT" repo second --branch feature/demo --no-open \
+    >/dev/null 2>&1
+  [[ $? -eq 2 ]] \
+    && pass "w3: a branch checked out elsewhere is refused" \
+    || fail "w3: duplicate branch checkout was accepted"
+
+  "$OCZJFLOW" worktree add "$WT" repo issue-77 --issue 77 --no-open >/dev/null 2>&1
+  [[ $(git -C "$WTROOT/repo-issue-77" rev-parse --abbrev-ref HEAD) == dev/issue-77 ]] \
+    && pass "w4: an issue scope creates dev/issue-77" \
+    || fail "w4: issue branch was not dev/issue-77"
+
+  git -C "$WR" update-ref refs/remotes/origin/feature/up "$(git -C "$WR" rev-parse main)"
+  "$OCZJFLOW" worktree add "$WT" repo up --branch feature/up --no-open >/dev/null 2>&1
+  if [[ $(git -C "$WTROOT/repo-up" rev-parse --abbrev-ref HEAD) == feature/up ]] \
+     && [[ $(git -C "$WTROOT/repo-up" rev-parse --abbrev-ref '@{u}' 2>/dev/null) == origin/feature/up ]]; then
+    pass "w5: an existing upstream branch is adopted with tracking"
+  else
+    fail "w5: upstream branch was not adopted"
+  fi
+
+  sha=$(git -C "$WR" rev-parse main)
+  git -C "$WR" update-ref refs/pull/4242/head "$sha"
+  git -C "$WR" update-ref refs/pull/1413/head "$sha"
+  "$OCZJFLOW" worktree review "$WT" repo 4242 --no-open >/dev/null 2>&1
+  "$OCZJFLOW" worktree review "$WT" repo 1413 --no-open >/dev/null 2>&1
+  if [[ $(git -C "$WTROOT/repo-pr-4242" rev-parse --abbrev-ref HEAD) == review/pr-4242 ]] \
+     && [[ $(git -C "$WTROOT/repo-pr-1413" rev-parse --abbrev-ref HEAD) == review/pr-1413 ]]; then
+    pass "w6: two PRs with the same head commit get unique review branches"
+  else
+    fail "w6: review scopes collided or were not created"
+  fi
+
+  "$OCZJFLOW" worktree open "$WT" repo@demo >"$TMP/w7.log" 2>&1
+  if grep -q 'repo@demo' "$TMP/fake-tabs" \
+     && grep -q 'ses_fake' "$WTROOT/.oczjflow/worktrees/repo-demo.json"; then
+    pass "w7: worktree open creates a tab and pins an editor session"
+  else
+    fail "w7: worktree open did not create a tab/session"
+  fi
+  if grep -q "$WTROOT/.oczjflow/env/repo-demo.sh" "$TMP/fake-log" \
+     && ! grep -q "$WTROOT/repo-demo/.opencode/env.sh" "$TMP/fake-log"; then
+    pass "w8: the tab bootstrap sources the external scope environment"
+  else
+    fail "w8: the tab bootstrap did not use the external environment"
+  fi
+
+  "$OCZJFLOW" tabs "$WT" --worktrees --all >/dev/null 2>&1
+  grep -q 'repo@issue-77' "$TMP/fake-tabs" \
+    && pass "w9: tabs --all creates a tab for an inactive scope" \
+    || fail "w9: tabs --all did not create the inactive scope tab"
+
+  "$OCZJFLOW" worktree env "$WT" repo@demo >"$TMP/w10.log" 2>&1
+  if grep -q 'environment:' "$TMP/w10.log" && grep -q 'overlay:' "$TMP/w10.log"; then
+    pass "w10: worktree env reports the environment and overlay"
+  else
+    fail "w10: worktree env did not report generated files"
+  fi
+
+  if jq -e '.instructions[] | select(endswith("/AGENTS.md"))' "$WTROOT/opencode.json" >/dev/null 2>&1 \
+     && jq -e '.plugin[] | select(endswith("/plugins/p.ts"))' "$WTROOT/opencode.json" >/dev/null 2>&1 \
+     && [[ -L $WTROOT/.opencode/plugins ]]; then
+    pass "w11: the ancestor overlay carries instructions, plugins and links"
+  else
+    fail "w11: overlay did not carry organization instructions/plugins"
+  fi
+
+  cat >"$WT/.opencode/privacy.yml" <<EOF
+spec_publication: public
+private_specs: $WT/private
+default_environment: dev
+deny: []
+allow: []
+EOF
+  chmod 600 "$WT/.opencode/privacy.yml"
+  "$OCZJFLOW" privacy scan "$WT" --repo "$WTROOT/repo-demo" --check >"$TMP/w12.log" 2>&1
+  [[ $? -eq 0 ]] \
+    && pass "w12: privacy scanning accepts a worktree" \
+    || fail "w12: privacy scanning rejected a worktree"
+
+  "$OCZJFLOW" worktree push "$WT" repo@issue-77 >/dev/null 2>&1
+  git -C "$TMP/wt-remote.git" show-ref --verify --quiet refs/heads/dev/issue-77 \
+    && pass "w13: a new development branch pushes to origin" \
+    || fail "w13: development push did not reach origin"
+
+  "$OCZJFLOW" worktree push "$WT" repo@pr-4242 >/dev/null 2>&1
+  [[ $? -ne 0 ]] \
+    && pass "w14: a review push is refused without --to-pr" \
+    || fail "w14: review scope pushed its staging branch"
+
+  printf 'dirty\n' >>"$WTROOT/repo-up/README.md"
+  "$OCZJFLOW" worktree close "$WT" repo@up >/dev/null 2>&1
+  dirty_rc=$?
+  "$OCZJFLOW" worktree close "$WT" repo@up --force >/dev/null 2>&1
+  if [[ $dirty_rc -ne 0 && ! -d $WTROOT/repo-up ]]; then
+    pass "w15: close refuses a dirty scope and --force removes it"
+  else
+    fail "w15: dirty close handling was wrong"
+  fi
+
+  "$OCZJFLOW" status "$WT" >"$TMP/w16.log" 2>&1
+  grep -q 'repo@issue-77' "$TMP/w16.log" \
+    && pass "w16: status reports worktree scopes" \
+    || fail "w16: status did not report worktree scopes"
+
+  "$OCZJFLOW" plan new "$WT" --target repo --slug wt-plan >/dev/null 2>&1
+  WP=$WT/.opencode/plans/plan-0001-wt-plan.md
+  cat >"$WP" <<'PLAN'
+---
+plan: 0001
+slug: wt-plan
+status: draft
+created: 2026-12-08
+updated: 2026-12-08
+target: repo
+speckit_root: null
+speckit_branch: null
+speckit_worktree: null
+spec: null
+supersedes: null
+related: []
+---
+
+# Plan 0001 — wt-plan
+
+## Objective
+
+Deliver it.
+
+## Spec Input
+
+### User scenarios
+
+A user runs it.
+
+## Technical Notes
+
+Small.
+PLAN
+  "$OCZJFLOW" plan ready "$WT" 0001 >/dev/null 2>&1
+  "$OCZJFLOW" plan promote "$WT" 0001 --create-worktree >/dev/null 2>&1
+  mkdir -p "$WTROOT/repo-wt-plan/specs/001-wt-plan"
+  printf '# spec\n' >"$WTROOT/repo-wt-plan/specs/001-wt-plan/spec.md"
+  "$OCZJFLOW" plan link "$WT" 0001 specs/001-wt-plan >/dev/null 2>&1
+  if grep -q '^speckit_branch: 001-wt-plan$' "$WP" \
+     && grep -q '^speckit_worktree: ' "$WP" \
+     && grep -q '^status: promoted$' "$WP"; then
+    pass "w17: plan promote --create-worktree creates and links the scope"
+  else
+    fail "w17: plan worktree promotion/link did not record the scope"
+  fi
+
+  "$OCZJFLOW" worktree add "$WT" repo det --detach main --no-open >/dev/null 2>&1
+  if [[ $(git -C "$WTROOT/repo-det" rev-parse --abbrev-ref HEAD) == HEAD ]]; then
+    pass "w18: a detached scope is supported"
+  else
+    fail "w18: detached scope was not created"
+  fi
+
+  cat >"$TMP/fake-sessions.json" <<JSON
+{"data":[{"id":"ses_demo1","title":"repo@demo dev","location":{"directory":"$WTROOT/repo-demo"},"time":{"busy":2,"idle":1}}]}
+JSON
+  "$OCZJFLOW" sessions "$WT" >"$TMP/w19.log" 2>&1
+  if grep -q 'repo@demo' "$TMP/w19.log" && grep -q 'busy' "$TMP/w19.log"; then
+    pass "w19: sessions joins editor sessions to scopes"
+  else
+    fail "w19: sessions did not report the scope"
+  fi
+
+  git -C "$WR" worktree add -q -b pr-untrusted "$TMP/prsrc" main
+  printf '{}\n' >"$TMP/prsrc/opencode.json"
+  git -C "$TMP/prsrc" add opencode.json
+  git -C "$TMP/prsrc" config user.email t@example.com
+  git -C "$TMP/prsrc" config user.name T
+  git -C "$TMP/prsrc" commit -qm untrusted
+  sha2=$(git -C "$TMP/prsrc" rev-parse HEAD)
+  git -C "$WR" worktree remove --force "$TMP/prsrc"
+  git -C "$WR" update-ref refs/pull/1414/head "$sha2"
+  "$OCZJFLOW" worktree review "$WT" repo 1414 --no-open >"$TMP/w20.log" 2>&1
+  grep -q 'warning: pull request adds configuration' "$TMP/w20.log" \
+    && pass "w20: review warns about repository-provided configuration" \
+    || fail "w20: untrusted configuration was not reported"
+
+  unset OCZJFLOW_WORKTREE_ROOT FAKE_LOG FAKE_TABS FAKE_SESSION FAKE_SESSION_ID_FILE FAKE_SESSIONS_FILE
+  export PATH=$OLD_PATH
+fi
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

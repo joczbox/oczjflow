@@ -68,7 +68,7 @@ Internal workspace worktrees live outside this organization root, scoped by
 organization:
 
 ```text
-/wip/worktrees/__HOST__/__ORG__/<repo>-<role>
+/wip/worktrees/__HOST__/__ORG__/<repo-slug>-<slug>
 ```
 
 Rules:
@@ -78,8 +78,19 @@ Rules:
   trees.
 - Each worktree MUST have a distinct branch; Git forbids checking out the same
   branch in two worktrees.
-- A worktree is not a new scope: use the repository's tab and run commands with
-  `git -C <worktree>`, never from a new tab.__WORKTREE_EXTRA_BULLETS__
+- A worktree IS a scope. It gets its own tab (`<repo-slug>@<slug>`), editor
+  session, generated environment and inherited overlay. Use its tab; do not
+  share the repository tab's working directory.
+- Branch classes: spec `NNN-slug` (required by `plan link`), development
+  `dev/<slug>` or an existing upstream name, review `review/pr-<n>`. A new
+  development branch with no upstream pushes to `origin`.
+- Review scopes default to a restricted posture. Push a review fix only with
+  `oczjflow worktree push ... --to-pr`; never publish `review/pr-<n>`.
+- Manage scopes with `oczjflow worktree add|review|open|close|push` and
+  reconcile tabs with `oczjflow tabs <org> --worktrees [--all] [--prune]`.
+- The generated overlay (`<worktree-root>/opencode.json` plus `.opencode`
+  links) and the environment (`<worktree-root>/.oczjflow/env/`) live outside
+  the checkout. Never source an environment file from inside a checkout.__WORKTREE_EXTRA_BULLETS__
 
 ## Mandatory rule: use the `__SESSION__` Zellij session
 

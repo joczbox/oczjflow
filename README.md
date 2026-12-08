@@ -142,6 +142,49 @@ $OCZJFLOW/bin/oczjflow init <host>/<org> --github     # or: scaffold ... --githu
 `gen`/`init`/`scaffold`/`status` treat the workspace as GitHub-token-enabled —
 the generated AGENTS.md gains the token section and scaffold creates
 `session-env.sh`. Remove the marker file to return to the default.
+### Worktree scopes
+
+A worktree is a first-class scope: its own directory, branch, zellij tab and
+opencode session. Use one when a second branch must be checked out while the
+canonical clone stays on the integration branch, for example a development task
+next to a pull-request review.
+
+```sh
+$OCZJFLOW/bin/oczjflow worktree add <org> <repo> <slug> \
+  [--branch <b> | --new-branch <b> [--base <ref>] | --detach <ref>] [--issue <n>] [--no-open]
+$OCZJFLOW/bin/oczjflow worktree review <org> <repo> <pr> [--branch <name>] [--no-open]
+$OCZJFLOW/bin/oczjflow worktree open <org> <repo>@<slug> [--no-editor]
+$OCZJFLOW/bin/oczjflow worktree close <org> <repo>@<slug> [--force] [--delete-session]
+$OCZJFLOW/bin/oczjflow worktree list <org> [--json]
+$OCZJFLOW/bin/oczjflow worktree push <org> <repo>@<slug> [--to-pr]
+$OCZJFLOW/bin/oczjflow sessions <org> [--json]
+$OCZJFLOW/bin/oczjflow tabs <org> --worktrees [--all] [--prune]
+```
+
+Identity and naming:
+
+- scope `<repo-slug>@<slug>`; directory `<worktree-root>/<repo-slug>-<slug>`;
+  tab `<repo-slug>@<slug>`; session title `<repo-slug>@<slug> <role>`.
+- the slug defaults to the branch with `/` replaced by `-` and can be
+  overridden; directory and tab names are independent of the branch name.
+- branch classes: spec `NNN-slug`, development `dev/<slug>` (or an existing
+  upstream branch, adopted with tracking), and review `review/pr-<n>`.
+- a new development branch with no upstream pushes to `origin`; a review push
+  requires `--to-pr` and targets the pull-request head, never `review/pr-<n>`.
+
+Inheritance and isolation:
+
+- a generated `<worktree-root>/opencode.json` plus `.opencode` links give every
+  scope the organization instructions, agents, commands, skills, plugins and
+  MCP servers. Checked-out content cannot replace that overlay.
+- the generated environment under `<worktree-root>/.oczjflow/env/` is sourced by
+  the tab after the organization environment and carries the scope role and an
+  optional kube profile. A file inside a checkout is never sourced.
+- `worktree open` pins the editor session by ID; `sessions` joins opencode
+  sessions to scopes by directory and reports busy or idle state.
+- `tabs --worktrees` reconciles tabs by working directory (not by name);
+  `--all` includes inactive scopes and `--prune` closes tabs for removed ones.
+
 ### Worktrees and opencode
 
 opencode discovers worktrees **per project**, and a project's canonical directory

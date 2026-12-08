@@ -125,12 +125,17 @@ the org root"; promotion creates `NNN-slug` in a new scope and leaves the
 canonical checkout on the integration branch; linking verifies the branch in
 that scope.
 
-## Regression
+## Validation status (2026-12-08)
 
-```sh
-bash tests/render.sh
-bash tests/privacy.sh
-```
-
-Both suites must pass; the existing canonical-only workflow must be unchanged
-when no `worktree` command is used.
+- US1: `w1`–`w9` and `w18` cover parallel scopes, branch collisions, tabs,
+  pinned sessions and detached checkouts.
+- US2: `w10`–`w12` and `w20` cover the overlay, inherited instructions and
+  plugins, digest reporting and the untrusted-configuration warning.
+- US3: `w15`, `w16` and `w19` cover clean/dirty close, status drift and session
+  joining.
+- US4: `w5`, `w13`, `w14` and `w17` cover upstream adoption, push targets and
+  refusals, and plan worktree promotion/linking.
+- Suites: `tests/render.sh` 119 assertions and `tests/privacy.sh` 29
+  assertions pass.
+- A real pull-request review in `github.com:example-org` remains the final
+  acceptance check.
