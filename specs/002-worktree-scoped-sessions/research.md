@@ -50,23 +50,25 @@ truth (cache-only and per project).
 
 ### D4. Branch classes and creation precedence
 
-**Decision**: Three classes:
+**Decision**: Four classes:
 
 | Class | Name | Created by |
 |---|---|---|
 | Spec-backed | `NNN-slug` | `plan promote --create-worktree` |
 | Development | existing upstream name, else `dev/<slug>` (including `dev/issue-<n>`) | `worktree add` |
-| Review | `review/pr-<n>` | `worktree review` |
+| Review (observe) | `review/pr-<n>` | `worktree review --mode observe` (or auto for non-authors) |
+| Review (author) | the pull-request head branch | `worktree review --mode author` (adopts an existing checkout) |
 
 Creation adopts an existing upstream branch with tracking; only when no
 upstream counterpart exists does it create `dev/<slug>`. `NNN-*` and `review/*`
 are reserved. A new development branch with no upstream pushes to `origin`
 unless a remote is named.
 
-**Rationale**: Review branches are local staging and must never be pushed as
-themselves; development branches are publishable and therefore must mirror the
-remote name. SpecKit's `plan link` requires the spec directory basename to equal
-the branch, so spec work cannot be prefixed.
+**Rationale**: Observe review branches are local staging and must never be
+pushed as themselves; author review branches are the PR head itself and must
+push normally. Development branches are publishable and therefore must mirror
+the remote name. SpecKit's `plan link` requires the spec directory basename to
+equal the branch, so spec work cannot be prefixed.
 
 **Alternatives considered**: `dev/` for every development branch (breaks
 upstream naming and push intent); detached review HEAD (safe but prevents the
@@ -149,20 +151,25 @@ for every stale worktree (five already exist in one repository).
 **Alternatives considered**: name-based matching (breaks on rename); one tab per
 worktree unconditionally (tab sprawl).
 
-### D9. Review refresh and push
+### D9. Review modes: observe and author
 
-**Decision**: `worktree review <pr>` fetches `refs/pull/<n>/head` and creates or
-resets `review/pr-<n>` only when the tree is clean. Record the PR head remote
-and branch. `worktree push --to-pr` pushes to that remote and branch;
-`worktree push` without `--to-pr` on a review scope is refused. A development
-branch pushes to its upstream, or to `origin` when it has none.
+**Decision**: `worktree review <pr>` has two modes. `observe` fetches
+`refs/pull/<n>/head`, creates or resets the local `review/pr-<n>` staging branch
+only when the tree is clean, and refuses a push unless `--to-pr` targets the PR
+head. `author` checks out the PR head branch itself: it adopts an existing
+worktree when the branch is already checked out, otherwise creates a tracking
+checkout from the fork remote; a normal push then updates the PR. The mode
+defaults to `author` when the PR author equals the current user and `observe`
+otherwise, with an explicit `--mode` override.
 
-**Rationale**: Unique local review branches avoid collisions between fork PRs
-with identical head names and allow a fix commit. Force-pushed PRs must not
-silently discard local review work.
+**Rationale**: Reviews are roughly half author reviews in this workspace.
+Treating author-review as an escape hatch made the common case require
+`--to-pr`, left the real author branch in a separate unregistered worktree, and
+could not distinguish an observe scope from an author scope in status.
 
-**Alternatives considered**: `gh pr checkout` directly (branch name collision);
-detached HEAD (no fix/push workflow).
+**Alternatives considered**: observe-only with `--to-pr` for authors (the
+previous model); always using the PR head branch (unsafe for non-author
+reviews); a detached HEAD (no fix/push workflow).
 
 ### D10. Privacy scanning accepts worktrees
 

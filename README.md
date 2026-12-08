@@ -152,8 +152,8 @@ next to a pull-request review.
 ```sh
 $OCZJFLOW/bin/oczjflow worktree add <org> <repo> <slug> \
   [--branch <b> | --new-branch <b> [--base <ref>] | --detach <ref>] [--issue <n>] [--no-open]
-$OCZJFLOW/bin/oczjflow worktree adopt <org> <repo>@<slug> [--session <id>]
-$OCZJFLOW/bin/oczjflow worktree review <org> <repo> <pr> [--branch <name>] [--no-open]
+$OCZJFLOW/bin/oczjflow worktree adopt <org> <repo>@<slug> [--mode author|observe] [--pr <n>] [--session <id>]
+$OCZJFLOW/bin/oczjflow worktree review <org> <repo> <pr> [--mode author|observe] [--branch <name>] [--no-open]
 $OCZJFLOW/bin/oczjflow worktree open <org> <repo>@<slug> [--editor]
 $OCZJFLOW/bin/oczjflow worktree close <org> <repo>@<slug> [--force] [--delete-session]
 $OCZJFLOW/bin/oczjflow worktree list <org> [--json]
@@ -169,9 +169,15 @@ Identity and naming:
 - the slug defaults to the branch with `/` replaced by `-` and can be
   overridden; directory and tab names are independent of the branch name.
 - branch classes: spec `NNN-slug`, development `dev/<slug>` (or an existing
-  upstream branch, adopted with tracking), and review `review/pr-<n>`.
-- a new development branch with no upstream pushes to `origin`; a review push
-  requires `--to-pr` and targets the pull-request head, never `review/pr-<n>`.
+  upstream branch, adopted with tracking), and review.
+- review modes: `observe` uses a local `review/pr-<n>` staging branch and
+  pushes only with `--to-pr`; `author` uses the pull-request head branch
+  (adopting an existing checkout) and pushes normally. The mode defaults to
+  `author` when you are the pull-request author and `observe` otherwise; pass
+  `--mode` to override.
+- a new development branch with no upstream pushes to `origin`; an observe
+  review push requires `--to-pr` and targets the pull-request head, never
+  `review/pr-<n>`.
 
 Inheritance and isolation:
 

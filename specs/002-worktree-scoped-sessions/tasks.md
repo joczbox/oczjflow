@@ -185,3 +185,6 @@ Task: "Add fixture helpers to tests/render.sh"
 - Clarified 2026-12-08: a scope's zellij tab is a shell surface for commands
   and logs; OpenCode sessions are client-side and bound by directory and ID.
   `worktree open` does not launch an editor client by default.
+- Clarified 2026-12-08: reviews have two first-class modes. `observe` is local
+  `review/pr-<n>` staging; `author` uses the PR head branch, adopting an
+  existing checkout, and pushes normally. The default follows PR ownership.

@@ -84,10 +84,12 @@ Rules:
   and logs, not a second editor client. Use its tab; do not share the
   repository tab's working directory.
 - Branch classes: spec `NNN-slug` (required by `plan link`), development
-  `dev/<slug>` or an existing upstream name, review `review/pr-<n>`. A new
-  development branch with no upstream pushes to `origin`.
-- Review scopes default to a restricted posture. Push a review fix only with
-  `oczjflow worktree push ... --to-pr`; never publish `review/pr-<n>`.
+  `dev/<slug>` or an existing upstream name, and review. Reviews have two
+  modes: `observe` uses a local `review/pr-<n>` staging branch and pushes only
+  with `--to-pr`; `author` uses the pull-request head branch (adopting an
+  existing checkout) and pushes normally. The default follows PR ownership.
+- Review scopes never publish `review/pr-<n>`. Observe pushes require
+  `oczjflow worktree push ... --to-pr`; author pushes go to the PR head.
 - Manage scopes with `oczjflow worktree add|review|open|close|push` and
   reconcile tabs with `oczjflow tabs <org> --worktrees [--all] [--prune]`.
 - The generated overlay (`<worktree-root>/opencode.json` plus `.opencode`

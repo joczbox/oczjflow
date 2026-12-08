@@ -14,6 +14,7 @@
 
 - Q: When a development scope uses a newly created `dev/<slug>` branch that has no upstream, which remote should an explicit push target by default? → A: `origin`.
 - Q: Should opening a scope launch the editor client inside its terminal tab? → A: No. The terminal tab is a shell for commands and logs; editor sessions live in the user's editor client and are bound to the scope directory and session ID.
+- Q: Should every review use a local `review/pr-<n>` staging branch? → A: No. Reviews have two modes: `observe` (local staging, push only with an explicit target) and `author` (the pull-request head branch, adopting an existing checkout, normal push). The default is `author` when the current user is the pull-request author and `observe` otherwise.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -173,9 +174,14 @@ push behaviour.
   branch from a base revision, and checking out a revision detached. It MUST
   refuse a branch already checked out elsewhere and MUST refuse a path that
   exists but is not a registered worktree.
-- **FR-004**: Review creation MUST use a unique local branch named
-  `review/pr-<n>`, MUST record the pull-request head remote and branch, and MUST
-  refresh from the pull-request head without discarding uncommitted work.
+- **FR-004**: Review creation MUST support two first-class modes. `observe`
+  creates a unique local `review/pr-<n>` staging branch and refuses a push
+  unless explicitly targeted at the pull request. `author` checks out the
+  pull-request head branch, adopting an existing checkout when present, and
+  permits normal pushes to it. The mode MUST default to `author` when the
+  current user is the pull-request author and `observe` otherwise, with an
+  explicit override. Both modes MUST record the head remote and branch and MUST
+  refresh without discarding uncommitted work.
 - **FR-005**: The terminal tab set MUST be reconcilable with the scope set:
   create a tab per active scope with the scope directory, identify tabs by
   directory, keep display names derived from the scope, and prune tabs for
@@ -208,8 +214,10 @@ push behaviour.
   tracking. When no upstream counterpart exists it MUST create `dev/<slug>`
   (including `dev/issue-<n>`); an explicit name MUST be honoured, and
   specification-backed work MUST keep the `NNN-slug` form.
-- **FR-015**: A review scope MUST default to a restricted permission posture that
-  prevents pushing to the pull-request branch without an explicit target.
+- **FR-015**: An `observe` review scope MUST default to a restricted permission
+  posture that prevents pushing to the pull-request branch without an explicit
+  target. An `author` review scope MUST allow normal pushes to the
+  pull-request head branch and MUST NOT require `--to-pr`.
 - **FR-016**: A scope MUST NOT expose another scope's working tree or uncommitted
   changes, and concurrent scopes for one repository MUST NOT require a shared
   working directory.

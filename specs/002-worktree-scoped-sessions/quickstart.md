@@ -22,8 +22,9 @@ session available through the shared opencode service.
 oczjflow worktree add example-org example-repo telemetry \
   --branch feature/telemetry --base main
 
-# A review scope for a pull request.
-oczjflow worktree review example-org example-repo 4242
+# A review scope for a pull request. Use --mode author for your own PR
+# (adopts the head branch) and --mode observe for a read/comment review.
+oczjflow worktree review example-org example-repo 4242 --mode observe
 
 # Inspect and open both.
 oczjflow worktree list example-org

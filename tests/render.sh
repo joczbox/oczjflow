@@ -989,7 +989,29 @@ if [[ ${1:-} == api ]]; then
 fi
 exit 0
 FAKE
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/fakebin/gh"
+  cat >"$TMP/fakebin/gh" <<'FAKE'
+#!/usr/bin/env bash
+if [[ ${1:-} == api && ${2:-} == user ]]; then
+  [[ -n ${FAKE_GH_ME:-} ]] && { echo "$FAKE_GH_ME"; exit 0; }
+  exit 1
+fi
+if [[ ${1:-} == pr && ${2:-} == view ]]; then
+  field=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --json) field=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  case $field in
+    headRefName) [[ -n ${FAKE_GH_HEAD:-} ]] && { echo "$FAKE_GH_HEAD"; exit 0; } ;;
+    headRepositoryOwner) [[ -n ${FAKE_GH_OWNER:-} ]] && { echo "$FAKE_GH_OWNER"; exit 0; } ;;
+    author) [[ -n ${FAKE_GH_AUTHOR:-} ]] && { echo "$FAKE_GH_AUTHOR"; exit 0; } ;;
+  esac
+  exit 1
+fi
+exit 1
+FAKE
   chmod +x "$TMP/fakebin/zellij" "$TMP/fakebin/opencode" "$TMP/fakebin/gh"
   : >"$TMP/fake-tabs"
   : >"$TMP/fake-log"
@@ -999,7 +1021,6 @@ FAKE
   export FAKE_SESSION='github.com:wtorg' FAKE_SESSION_ID_FILE="$TMP/fake-sid"
   export FAKE_SESSIONS_FILE="$TMP/fake-sessions.json"
   export OCZJFLOW_WORKTREE_ROOT=$WTROOT
-
   "$OCZJFLOW" worktree add "$WT" repo demo --new-branch feature/demo \
     --base main --no-open >"$TMP/w1.log" 2>&1
   if [[ -d $WTROOT/repo-demo \
@@ -1224,6 +1245,42 @@ JSON
   else
     fail "w21: adopt did not record the existing session"
   fi
+
+  git -C "$WR" worktree add -q -b feature/author "$WTROOT/repo-author" main
+  sha_author=$(git -C "$WR" rev-parse feature/author)
+  git -C "$WR" update-ref refs/pull/20/head "$sha_author"
+  FAKE_GH_HEAD=feature/author FAKE_GH_AUTHOR=me FAKE_GH_ME=me FAKE_GH_OWNER=wtorg \
+    "$OCZJFLOW" worktree review "$WT" repo 20 --mode author --no-open >/dev/null 2>&1
+  if jq -e --arg p "$WTROOT/repo-author" \
+       '.review_mode=="author" and .path==$p and .branch=="feature/author"' \
+       "$WTROOT/.oczjflow/worktrees/repo-author.json" >/dev/null 2>&1; then
+    pass "w22: author review adopts the checked-out PR head worktree"
+  else
+    fail "w22: author review did not adopt the existing worktree"
+  fi
+
+  sha_new=$(git -C "$WR" rev-parse main)
+  git -C "$WR" update-ref refs/remotes/origin/feature/newauthor "$sha_new"
+  git -C "$WR" update-ref refs/pull/21/head "$sha_new"
+  FAKE_GH_HEAD=feature/newauthor FAKE_GH_AUTHOR=me FAKE_GH_ME=me FAKE_GH_OWNER=wtorg \
+    "$OCZJFLOW" worktree review "$WT" repo 21 --no-open >/dev/null 2>&1
+  if [[ $(git -C "$WTROOT/repo-feature-newauthor" rev-parse --abbrev-ref HEAD 2>/dev/null) == feature/newauthor ]] \
+     && [[ $(git -C "$WTROOT/repo-feature-newauthor" rev-parse --abbrev-ref '@{u}' 2>/dev/null) == origin/feature/newauthor ]] \
+     && jq -e '.review_mode=="author"' "$WTROOT/.oczjflow/worktrees/repo-feature-newauthor.json" >/dev/null 2>&1; then
+    pass "w23: author review auto-detects ownership and creates a tracking checkout"
+  else
+    fail "w23: author review did not create the tracking checkout"
+  fi
+
+  git -C "$WTROOT/repo-feature-newauthor" config user.email t@example.com
+  git -C "$WTROOT/repo-feature-newauthor" config user.name T
+  printf 'author\n' >>"$WTROOT/repo-feature-newauthor/README.md"
+  git -C "$WTROOT/repo-feature-newauthor" add README.md
+  git -C "$WTROOT/repo-feature-newauthor" commit -qm 'author fix'
+  "$OCZJFLOW" worktree push "$WT" repo@feature-newauthor >/dev/null 2>&1
+  git -C "$TMP/wt-remote.git" show-ref --verify --quiet refs/heads/feature/newauthor \
+    && pass "w24: author-review push updates the PR head branch normally" \
+    || fail "w24: author-review push did not reach the PR head"
 
   unset OCZJFLOW_WORKTREE_ROOT FAKE_LOG FAKE_TABS FAKE_SESSION FAKE_SESSION_ID_FILE FAKE_SESSIONS_FILE
   export PATH=$OLD_PATH

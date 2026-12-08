@@ -1118,6 +1118,14 @@ worktree_branch_checked_out() { # repo branch
     | grep -Fqx "branch refs/heads/$2"
 }
 
+worktree_path_for_branch() { # repo branch
+  local repo=$1 want=$2 path branch
+  while IFS='|' read -r path branch _; do
+    [[ $branch == "$want" ]] && { printf '%s\n' "$path"; return 0; }
+  done < <(worktree_records "$repo")
+  return 1
+}
+
 worktree_tab_name() {
   printf '%s@%s\n' "$1" "$2"
 }
@@ -1479,7 +1487,7 @@ worktree_repo_for_slug() { # repo_slug
 }
 
 worktree_status_lines() {
-  local repo rs rec path branch head canonical flags slug role file sid tab env cfg state drift tab_name
+  local repo rs rec path branch head canonical flags slug role file sid tab env cfg state drift tab_name review_mode
   while IFS= read -r repo; do
     [[ -n $repo ]] || continue
     rs=$(worktree_repo_slug "$repo")
@@ -1489,6 +1497,9 @@ worktree_status_lines() {
       slug=${path##*/}; slug=${slug#"$rs-"}
       file=$(worktree_registry_file "$rs" "$slug")
       role=$(worktree_scope_role "$file" "$branch")
+      review_mode=$(worktree_registry_read "$file" review_mode)
+      [[ $review_mode == null ]] && review_mode=""
+      [[ $role == review && -n $review_mode ]] && role="review:$review_mode"
       sid=$(worktree_registry_read "$file" session_id); [[ $sid == null ]] && sid=""
       tab_name=$(worktree_tab_name "$rs" "$slug")
       tab=$(worktree_tab_for_path "$path" "$tab_name")
@@ -1518,7 +1529,7 @@ cmd_worktree_list() {
   done
   [[ -n $org ]] || die "usage: oczjflow worktree list <org> [--repo <repo>] [--json]"
   resolve_org_root "$org"
-  local repos tmp rs rec path branch head canonical flags slug role file sid tab dirty active state tab_name
+  local repos tmp rs rec path branch head canonical flags slug role file sid tab dirty active state tab_name review_mode
   tmp=$(mktemp)
   if [[ -n $repo ]]; then repos=$repo; else repos=$(list_repos); fi
   if (( json == 0 )); then
@@ -1535,6 +1546,12 @@ cmd_worktree_list() {
         slug=${path##*/}; slug=${slug#"$rs-"}
         file=$(worktree_registry_file "$rs" "$slug")
         role=$(worktree_scope_role "$file" "$branch")
+      fi
+      review_mode=""
+      if [[ -n $file ]]; then
+        review_mode=$(worktree_registry_read "$file" review_mode)
+        [[ $review_mode == null ]] && review_mode=""
+        [[ $role == review && -n $review_mode ]] && role="review:$review_mode"
       fi
       sid=""; [[ -n $file ]] && sid=$(worktree_registry_read "$file" session_id)
       [[ $sid == null ]] && sid=""
@@ -1557,6 +1574,7 @@ cmd_worktree_list() {
         jq -cn --arg scope "$scope" --arg repo "$rec_repo" --arg repo_slug "$rs" \
           --arg slug "$slug" --arg path "$path" --arg role "$role" \
           --arg branch "$branch" --arg head "$head" --arg session "$sid" \
+          --arg review_mode "$review_mode" \
           --arg pr "$(worktree_registry_read "${file:-/dev/null}" pr)" \
           --arg issue "$(worktree_registry_read "${file:-/dev/null}" issue)" \
           --argjson detached "$([[ -z $branch ]] && echo true || echo false)" \
@@ -1565,6 +1583,7 @@ cmd_worktree_list() {
           '{scope:$scope,repo:$repo,repo_slug:$repo_slug,slug:$slug,path:$path,
             role:$role,branch:(if $branch=="" then null else $branch end),
             detached:$detached,head:$head,dirty:$dirty,active:$active,tab:$tab,
+            review_mode:(if $review_mode=="" then null else $review_mode end),
             session_id:(if $session=="" then null else $session end),
             pr:(if ($pr=="" or $pr=="null") then null else ($pr|tonumber) end),
             issue:(if ($issue=="" or $issue=="null") then null else ($issue|tonumber) end)}' >>"$tmp"
@@ -1713,14 +1732,15 @@ worktree_default_base() { # repo path
 }
 
 cmd_worktree_review() {
-  local org="" repo="" pr="" branch="" remote="origin" no_open=0 force=0
+  local org="" repo="" pr="" branch="" remote="origin" no_open=0 force=0 mode=""
   local repo_path rs slug path ref sha head_branch untrusted="" f
   local push_remote="" owner="" owner_lc="" name="" url="" _
-  local file prev_sid prev_kube prev_active
+  local file prev_sid prev_kube prev_active existing author_login me
   while [[ $# -gt 0 ]]; do
     case $1 in
       --branch) branch=${2:-}; shift 2 ;;
       --remote) remote=${2:-}; shift 2 ;;
+      --mode) mode=${2:-}; shift 2 ;;
       --no-open) no_open=1; shift ;;
       --force) force=1; shift ;;
       -*) die "unknown option: $1" ;;
@@ -1733,11 +1753,123 @@ cmd_worktree_review() {
     esac
   done
   [[ -n $org && -n $repo && -n $pr ]] \
-    || die "usage: oczjflow worktree review <org> <repo> <pr> [--branch <name>] [--remote <r>]"
+    || die "usage: oczjflow worktree review <org> <repo> <pr> [--mode author|observe] [--branch <name>] [--remote <r>]"
   [[ $pr =~ ^[0-9]+$ ]] || die "invalid pull request number: $pr"
+  [[ -z $mode || $mode == author || $mode == observe ]] \
+    || die "invalid review mode: $mode (use author or observe)"
   resolve_org_root "$org"
   repo_path=$(worktree_repo_path "$repo")
   rs=$(worktree_repo_slug "$repo")
+
+  if git -C "$repo_path" rev-parse --verify --quiet "refs/pull/$pr/head" >/dev/null; then
+    sha=$(git -C "$repo_path" rev-parse "refs/pull/$pr/head")
+  else
+    git -C "$repo_path" fetch "$remote" "refs/pull/$pr/head" >/dev/null 2>&1 \
+      || die "cannot fetch refs/pull/$pr/head from $remote"
+    sha=$(git -C "$repo_path" rev-parse FETCH_HEAD)
+  fi
+  head_branch=""
+  owner=""
+  if command -v gh >/dev/null 2>&1; then
+    head_branch=$(cd "$repo_path" && gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null) \
+      || head_branch=""
+    owner=$(cd "$repo_path" && gh pr view "$pr" --json headRepositoryOwner --jq .headRepositoryOwner.login 2>/dev/null) \
+      || owner=""
+  fi
+  # Prefer a configured remote that points at the pull request's head
+  # repository (a fork), so an author/review push reaches the right place.
+  if [[ -n $owner ]]; then
+    owner_lc=${owner,,}
+    while read -r name url _; do
+      [[ ${url,,} == *"/$owner_lc/"* ]] && { push_remote=$name; break; }
+    done < <(git -C "$repo_path" remote -v)
+  fi
+  push_remote=${push_remote:-$remote}
+
+  # Reviewing your own pull request is an author review: it may push to the PR
+  # head. Otherwise it is an observe review: local staging only.
+  if [[ -z $mode ]]; then
+    mode=observe
+    if command -v gh >/dev/null 2>&1; then
+      author_login=$(cd "$repo_path" && gh pr view "$pr" --json author --jq .author.login 2>/dev/null) \
+        || author_login=""
+      me=$(gh api user --jq .login 2>/dev/null) || me=""
+      if [[ -n $author_login && -n $me && ${author_login,,} == "${me,,}" ]]; then
+        mode=author
+      fi
+    fi
+  fi
+
+  if [[ $mode == author ]]; then
+    branch=${branch:-$head_branch}
+    [[ -n $branch ]] \
+      || die "cannot determine the pull request head branch; pass --branch <name>"
+    existing=$(worktree_path_for_branch "$repo_path" "$branch" || true)
+    if [[ -n $existing ]]; then
+      path=$existing
+      [[ $path == "$repo_path" ]] \
+        && die "author branch '$branch' is checked out in the canonical clone; switch the clone to the integration branch or pass --branch <alias>"
+      slug=${path##*/}; slug=${slug#"$rs-"}
+    else
+      slug=${branch//\//-}
+      path=$(worktree_scope_path "$rs" "$slug")
+      [[ -e $path ]] && die_code 2 "path exists: $path"
+      if git -C "$repo_path" show-ref --verify --quiet "refs/heads/$branch"; then
+        git -C "$repo_path" worktree add "$path" "$branch" >/dev/null \
+          || die_code 3 "cannot create author worktree: $path"
+      elif git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$push_remote/$branch"; then
+        git -C "$repo_path" worktree add -b "$branch" "$path" "$push_remote/$branch" >/dev/null \
+          || die_code 3 "cannot create author worktree: $path"
+        git -C "$path" branch --set-upstream-to="$push_remote/$branch" "$branch" >/dev/null 2>&1 || true
+      else
+        git -C "$repo_path" worktree add -b "$branch" "$path" "$sha" >/dev/null \
+          || die_code 3 "cannot create author worktree: $path"
+      fi
+    fi
+    file=$(worktree_registry_file "$rs" "$slug")
+    prev_sid=$(worktree_registry_read "$file" session_id)
+    [[ $prev_sid == null ]] && prev_sid=""
+    prev_kube=$(worktree_registry_read "$file" kube_profile)
+    [[ $prev_kube == null ]] && prev_kube=""
+    prev_active=$(worktree_registry_read "$file" active)
+    [[ $prev_active == true ]] || prev_active=false
+    worktree_registry_merge "$file" "$(
+      jq -cn --arg path "$path" --arg branch "$branch" --arg remote "$push_remote" \
+        --arg head_branch "$head_branch" --arg created "$(date +%F)" \
+        --arg session "$prev_sid" --arg kube "$prev_kube" --arg mode "$mode" \
+        --argjson prev_active "$prev_active" \
+        --argjson open "$([[ $no_open == 0 ]] && echo true || echo false)" '
+        {path:$path, role:"review", review_mode:$mode, branch:$branch, pr:'"$pr"',
+         issue:null, base:null, push_remote:$remote,
+         push_branch:(if $head_branch=="" then null else $head_branch end),
+         session_id:(if $session=="" then null else $session end),
+         kube_profile:(if $kube=="" then null else $kube end),
+         created:$created, active:($open or $prev_active), untrusted:false}' )"
+
+    while IFS= read -r f; do
+      case $f in
+        opencode.json|*/opencode.json|.opencode/*|*/.opencode/*|.claude/*|*/.claude/*|.env|.env.*|*.env)
+          untrusted+=" $f" ;;
+      esac
+    done < <(git -C "$path" ls-tree -r --name-only HEAD 2>/dev/null)
+    if [[ -n $untrusted ]]; then
+      echo "warning: pull request adds configuration/environment files (not loaded):$untrusted" >&2
+      worktree_registry_merge "$file" '{"untrusted":true}' >/dev/null 2>&1 || true
+    fi
+    if (( no_open == 1 )); then
+      worktree_build_env "$rs" "$slug" review "" >/dev/null
+      worktree_build_overlay >/dev/null
+    else
+      worktree_scope_open "$rs" "$slug" "$path" review 0 >/dev/null
+    fi
+    echo "review: $rs@$slug ($mode)"
+    echo "path:   $path"
+    echo "branch: $branch"
+    [[ -n $head_branch ]] && echo "push:   $push_remote/$head_branch"
+    return 0
+  fi
+
+  # Observe review: local staging branch, never pushed as itself.
   slug="pr-$pr"
   path=$(worktree_scope_path "$rs" "$slug")
   branch=${branch:-review/pr-$pr}
@@ -1749,33 +1881,9 @@ cmd_worktree_review() {
   prev_active=$(worktree_registry_read "$file" active)
   [[ $prev_active == true ]] || prev_active=false
 
-  if git -C "$repo_path" rev-parse --verify --quiet "refs/pull/$pr/head" >/dev/null; then
-    sha=$(git -C "$repo_path" rev-parse "refs/pull/$pr/head")
-  else
-    git -C "$repo_path" fetch "$remote" "refs/pull/$pr/head" >/dev/null 2>&1 \
-      || die "cannot fetch refs/pull/$pr/head from $remote"
-    sha=$(git -C "$repo_path" rev-parse FETCH_HEAD)
-  fi
-  head_branch=""
-  if command -v gh >/dev/null 2>&1; then
-    head_branch=$(cd "$repo_path" && gh pr view "$pr" --json headRefName --jq .headRefName 2>/dev/null) \
-      || head_branch=""
-    owner=$(cd "$repo_path" && gh pr view "$pr" --json headRepositoryOwner --jq .headRepositoryOwner.login 2>/dev/null) \
-      || owner=""
-  fi
-  # Prefer a configured remote that points at the pull request's head
-  # repository (a fork), so a review fix is pushed to the right place.
-  if [[ -n $owner ]]; then
-    owner_lc=${owner,,}
-    while read -r name url _; do
-      [[ ${url,,} == *"/$owner_lc/"* ]] && { push_remote=$name; break; }
-    done < <(git -C "$repo_path" remote -v)
-  fi
-  push_remote=${push_remote:-$remote}
-
   if [[ -d $path ]]; then
     if [[ -n $(git -C "$path" status --porcelain 2>/dev/null | head -1) && $force != 1 ]]; then
-      die "review worktree is dirty: $path (commit/stash, or pass --force)"
+      die_code 2 "review worktree is dirty: $path (commit/stash, or pass --force)"
     fi
     git -C "$path" reset --hard "$sha" >/dev/null 2>&1 || die_code 3 "cannot refresh $path"
   else
@@ -1786,13 +1894,13 @@ cmd_worktree_review() {
       || die_code 3 "cannot create review worktree: $path"
   fi
 
-  worktree_registry_merge "$(worktree_registry_file "$rs" "$slug")" "$(
+  worktree_registry_merge "$file" "$(
     jq -cn --arg path "$path" --arg branch "$branch" --arg remote "$push_remote" \
       --arg head_branch "$head_branch" --arg created "$(date +%F)" \
-      --arg session "$prev_sid" --arg kube "$prev_kube" \
+      --arg session "$prev_sid" --arg kube "$prev_kube" --arg mode "$mode" \
       --argjson prev_active "$prev_active" \
       --argjson open "$([[ $no_open == 0 ]] && echo true || echo false)" '
-      {path:$path, role:"review", branch:$branch, pr:'"$pr"',
+      {path:$path, role:"review", review_mode:$mode, branch:$branch, pr:'"$pr"',
        issue:null, base:null, push_remote:$remote,
        push_branch:(if $head_branch=="" then null else $head_branch end),
        session_id:(if $session=="" then null else $session end),
@@ -1807,8 +1915,7 @@ cmd_worktree_review() {
   done < <(git -C "$path" ls-tree -r --name-only HEAD 2>/dev/null)
   if [[ -n $untrusted ]]; then
     echo "warning: pull request adds configuration/environment files (not loaded):$untrusted" >&2
-    worktree_registry_merge "$(worktree_registry_file "$rs" "$slug")" \
-      '{"untrusted":true}' >/dev/null 2>&1 || true
+    worktree_registry_merge "$file" '{"untrusted":true}' >/dev/null 2>&1 || true
   fi
 
   if (( no_open == 1 )); then
@@ -1817,12 +1924,11 @@ cmd_worktree_review() {
   else
     worktree_scope_open "$rs" "$slug" "$path" review 0 >/dev/null
   fi
-  echo "review: $rs@$slug"
+  echo "review: $rs@$slug (observe)"
   echo "path:   $path"
   echo "branch: $branch"
   [[ -n $head_branch ]] && echo "push:   $push_remote/$head_branch"
 }
-
 cmd_worktree_open() {
   local org="" scope="" child=0 editor=0
   while [[ $# -gt 0 ]]; do
@@ -1903,15 +2009,26 @@ cmd_worktree_push() {
   [[ -n $org && -n $scope ]] || die "usage: oczjflow worktree push <org> <repo>@<slug> [--remote <r>] [--to-pr]"
   resolve_org_root "$org"
   worktree_resolve "$scope"
-  local rs file role b push_remote push_branch
+  local rs file role b push_remote push_branch review_mode upstream
   rs=$(worktree_repo_slug "$WORKTREE_REPO")
   file=$(worktree_registry_file "$rs" "$WORKTREE_SLUG")
   b=$(git -C "$WORKTREE_PATH" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
   role=$(worktree_scope_role "$file" "$b")
+  review_mode=$(worktree_registry_read "$file" review_mode)
+  [[ $review_mode == null ]] && review_mode=""
   if [[ $role == review ]]; then
-    (( to_pr == 1 )) || die "review scope pushes require --to-pr (never publish $b)"
     push_remote=$(worktree_registry_read "$file" push_remote); [[ $push_remote == null ]] && push_remote=""
     push_branch=$(worktree_registry_read "$file" push_branch); [[ $push_branch == null ]] && push_branch=""
+    if [[ $review_mode == author && $to_pr == 0 && -z $remote && -z $branch ]]; then
+      upstream=$(git -C "$WORKTREE_PATH" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+      if [[ -n $upstream ]]; then
+        git -C "$WORKTREE_PATH" push || die "push failed"
+        echo "pushed $b to its upstream ($upstream)"
+        return 0
+      fi
+    fi
+    (( to_pr == 1 )) || [[ $review_mode == author ]] \
+      || die "observe review pushes require --to-pr (never publish $b)"
     remote=${remote:-$push_remote}
     [[ -n $remote && -n $push_branch ]] \
       || die "review scope has no recorded pull-request head; pass --remote and --branch"
@@ -1976,18 +2093,23 @@ cmd_sessions() {
 }
 
 cmd_worktree_adopt() {
-  local org="" scope="" session=""
+  local org="" scope="" session="" mode="" pr_arg=""
   while [[ $# -gt 0 ]]; do
     case $1 in
       --session) session=${2:-}; shift 2 ;;
+      --mode) mode=${2:-}; shift 2 ;;
+      --pr) pr_arg=${2:-}; shift 2 ;;
       -*) die "unknown option: $1" ;;
       *) if [[ -z $org ]]; then org=$1; elif [[ -z $scope ]]; then scope=$1; else die "unexpected argument: $1"; fi; shift ;;
     esac
   done
-  [[ -n $org && -n $scope ]] || die "usage: oczjflow worktree adopt <org> <repo>@<slug> [--session <id>]"
+  [[ -n $org && -n $scope ]] || die "usage: oczjflow worktree adopt <org> <repo>@<slug> [--mode author|observe] [--pr <n>] [--session <id>]"
+  [[ -z $mode || $mode == author || $mode == observe ]] \
+    || die "invalid review mode: $mode (use author or observe)"
+  [[ -z $pr_arg || $pr_arg =~ ^[0-9]+$ ]] || die "invalid pull request number: $pr_arg"
   resolve_org_root "$org"
   worktree_resolve "$scope"
-  local rs file branch role pr="null" head
+  local rs file branch role pr="null" head review_mode=""
   rs=$(worktree_repo_slug "$WORKTREE_REPO")
   [[ -d $WORKTREE_PATH ]] || die "worktree not found: $WORKTREE_PATH"
   if ! worktree_records "$ORG_ROOT/$WORKTREE_REPO" \
@@ -1998,12 +2120,23 @@ cmd_worktree_adopt() {
   [[ $branch == HEAD ]] && branch=""
   role=$(worktree_kind "$branch")
   if [[ $branch =~ ^review/pr-([0-9]+)$ ]]; then pr=${BASH_REMATCH[1]}; fi
+  if [[ -n $mode ]]; then
+    role=review
+    review_mode=$mode
+    [[ -n $pr_arg ]] && pr=$pr_arg
+  elif [[ $role == review ]]; then
+    review_mode=observe
+  fi
   head=$(git -C "$WORKTREE_PATH" rev-parse HEAD 2>/dev/null || true)
   file=$(worktree_registry_file "$rs" "$WORKTREE_SLUG")
   if [[ -f $file ]]; then
-    if [[ -n $session ]]; then
-      worktree_registry_merge "$file" \
-        "$(jq -cn --arg s "$session" '{session_id:$s}')" || true
+    if [[ -n $session || -n $mode ]]; then
+      worktree_registry_merge "$file" "$(
+        jq -cn --arg s "$session" --arg mode "$mode" --arg role "$role" \
+          --argjson pr "$pr" '
+          {} +
+          (if $s=="" then {} else {session_id:$s} end) +
+          (if $mode=="" then {} else {role:$role, review_mode:$mode, pr:$pr} end)' )" || true
     fi
     echo "already adopted: $rs@$WORKTREE_SLUG"
     return 0
@@ -2011,8 +2144,9 @@ cmd_worktree_adopt() {
   worktree_registry_merge "$file" "$(
     jq -cn --arg path "$WORKTREE_PATH" --arg role "$role" --arg branch "$branch" \
       --arg head "$head" --arg session "$session" --arg created "$(date +%F)" \
-      --argjson pr "$pr" '
-      {path:$path, role:$role, branch:(if $branch=="" then null else $branch end),
+      --arg mode "$review_mode" --argjson pr "$pr" '
+      {path:$path, role:$role, review_mode:(if $mode=="" then null else $mode end),
+       branch:(if $branch=="" then null else $branch end),
        pr:$pr, issue:null, base:null, push_remote:null, push_branch:null,
        session_id:(if $session=="" then null else $session end),
        kube_profile:null, created:$created, active:false}' )" \
@@ -2022,6 +2156,7 @@ cmd_worktree_adopt() {
   echo "adopted: $rs@$WORKTREE_SLUG"
   echo "path:    $WORKTREE_PATH"
   echo "branch:  ${branch:-detached}"
+  [[ $role == review && -n $review_mode ]] && echo "review:  $review_mode"
   [[ -n $session ]] && echo "session: $session"
 }
 

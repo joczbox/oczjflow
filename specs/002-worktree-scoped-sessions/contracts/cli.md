@@ -13,10 +13,11 @@ today. `<scope>` accepts `<repo>@<slug>` or an absolute worktree path.
 oczjflow worktree list <org> [--repo <repo>] [--json]
 ```
 
-Prints one row per discovered worktree: scope, role, branch or `detached`,
-dirty marker, active marker, and tab/session state. `--json` emits the array
-described below. Discovery is `git worktree list --porcelain`; stale registry
-entries are reported, not hidden.
+Prints one row per discovered worktree: scope, role (`review:author` or
+`review:observe` for reviews), branch or `detached`, dirty marker, active
+marker, and tab/session state. `--json` emits the array described below.
+Discovery is `git worktree list --porcelain`; stale registry entries are
+reported, not hidden.
 
 ### `worktree add`
 
@@ -51,24 +52,33 @@ launch an editor.
 ### `worktree adopt`
 
 ```text
-oczjflow worktree adopt <org> <repo>@<slug> [--session <id>]
+oczjflow worktree adopt <org> <repo>@<slug> [--mode author|observe] [--pr <n>] [--session <id>]
 ```
 
 Records an existing, pre-oczjflow worktree in the registry, derives its role
-from the branch, and generates its environment and overlay. `--session` binds
-an existing editor session ID to the scope; it does not launch a client.
+from the branch, and generates its environment and overlay. `--mode` makes it a
+review scope in the chosen mode; `--pr` records the pull-request number.
+`--session` binds an existing editor session ID; it does not launch a client.
 
 ### `worktree review`
 
 ```text
-oczjflow worktree review <org> <repo> <pr> [--branch <name>] [--remote <r>] [--no-open]
+oczjflow worktree review <org> <repo> <pr> [--mode author|observe] [--branch <name>] [--remote <r>] [--no-open]
 ```
 
 Fetches `refs/pull/<pr>/head` from the selected remote (default `origin`) and
-creates a scope at `<repo_slug>-pr-<pr>` with branch `review/pr-<pr>` (or
-`--branch <name>`). Records the pull-request head remote and branch for an
-explicit push. A dirty existing review worktree is never reset without
-`--force`.
+records the pull-request head remote and branch. Two modes:
+
+- `observe` creates `<repo_slug>-pr-<pr>` with the local staging branch
+  `review/pr-<pr>` (or `--branch <name>`). A dirty existing worktree is never
+  reset without `--force`. Pushes require `--to-pr`.
+- `author` checks out the pull-request head branch. If that branch is already
+  checked out in a worktree, that worktree is adopted; otherwise a tracking
+  checkout is created from the fork remote. Normal pushes update the pull
+  request.
+
+The mode defaults to `author` when the current user is the pull-request author,
+otherwise `observe`; `--mode` overrides it.
 
 ### `worktree open`
 
@@ -109,9 +119,11 @@ oczjflow worktree push <org> <scope> [--remote <r>] [--branch <b>] [--to-pr]
 ```
 
 Development scope: pushes to the branch upstream, or to `origin` when no
-upstream exists. Review scope: refuses unless `--to-pr` is given, then pushes
-`review/pr-<n>` to the recorded pull-request head remote and branch. Never
-pushes `review/pr-<n>` under its local name.
+upstream exists. `author` review scope: pushes normally to the pull-request
+head branch (its upstream, or the recorded head remote and branch). `observe`
+review scope: refuses unless `--to-pr` is given, then pushes `review/pr-<n>` to
+the recorded pull-request head remote and branch. Never pushes `review/pr-<n>`
+under its local name.
 
 ## Extensions to existing commands
 
@@ -141,6 +153,7 @@ oczjflow status <org>
     "slug": "pr-4242",
     "path": "/wip/worktrees/github.com/example-org/example-repo-pr-4242",
     "role": "review",
+    "review_mode": "observe",
     "branch": "review/pr-4242",
     "detached": false,
     "head": "0123456789abcdef",
