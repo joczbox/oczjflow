@@ -14,23 +14,22 @@ organization-agnostic items.
 
 ## Publication and remotes
 
-- **F-001 — GitHub pushes return 403; and the line was rewritten.** The public
-  repository is reachable but push is denied with the current credentials, so
-  everything since `583ff63` (branch gate, privacy archive, spec 001, spec 002,
-  fleet rollouts, both history rewrites) is local-only. Note also that the
-  2026-12-09 rewrites re-hashed the line: the server tip no longer descends
-  from local `main`, so once credentials work again the push needs
-  `--force-with-lease` (or a deliberate fresh import) — the public content is
-  fully contained in local `main` as re-recorded ancestors.
+- **F-001 — `joczbox/oczjflow` (migrated 2026-12-09).** The public repository
+  lives at `joczbox/oczjflow` (transferred from `roddiekieley/oczjflow`, which
+  redirects) because it is the basis for the joczbox sandbox image. The scrubbed
+  line was force-pushed on 2026-12-09 (`051144b`); local `main` equals
+  `github.com/joczbox/oczjflow` and the two history rewrites (see F-003) are
+  fully published.
   *Known residual (accepted 2026-12-09):* the local OpenCode project id
   `8d0068ff` remains in 11 history blobs — a local database row id with no
   standalone or exploitable value; the tip carries a placeholder.
 
-- **F-002 — Internal `gogs` LAN mirror needs a re-push.** The line was
-  rewritten on 2026-12-09 to remove internal identifiers, so the mirror's
-  current tip no longer descends from local `main`; updating it requires a
-  force-push (preferably `--force-with-lease`), after which the server should
-  GC the now-unreachable pre-rewrite objects.
+- **F-002 — LAN mirror re-pushed; GC pending.** The `gogs` mirror was
+  force-pushed on 2026-12-09 and matches local `main` (`051144b`). The
+  mirror's object store still holds the pre-rewrite objects; server-side GC
+  (or letting the automatic GC run) is needed to purge them, and any LAN
+  clones made before 2026-12-09 keep their own copies — in other words, the
+  rewrite cannot un-see what was already replicated.
 
 - **F-003 — LAN mirror history contains a kube-context example.** *Resolved
   2026-12-09.* The literal kube-context (an internal cluster API hostname)
