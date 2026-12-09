@@ -1,7 +1,7 @@
 # Deferred follow-ups
 
 Compiled 2026-12-09 when `002-worktree-scoped-sessions` was merged into `main`
-(`1a3c649`) together with the `privacy status` fix (`f908eec`). The workflow has
+(`933a2c4`) together with the `privacy status` fix (`4784ba9`). The workflow has
 been working in practice (a live author-review loop on a real pull request), so
 the items below are deliberately deferred rather than blocking. Tests at merge
 time: 124 render, 29 privacy, all green.
@@ -14,34 +14,34 @@ organization-agnostic items.
 
 ## Publication and remotes
 
-- **F-001 — GitHub pushes return 403.** The public repository is reachable but
-  push is denied with the current credentials, so everything since `ffe9061`
-  (branch gate, privacy archive, spec 001, spec 002, fleet rollouts, this merge)
-  is local-only and the public repo is dozens of commits behind.
-  *Deferred/blocked on:* credentials or repository-admin action.
-  *Next:* resolve push access, push `main`, then confirm the public tree and
-  any CI. Until then the public history is the stale pre-privacy state.
+- **F-001 — GitHub pushes return 403; and the line was rewritten.** The public
+  repository is reachable but push is denied with the current credentials, so
+  everything since `583ff63` (branch gate, privacy archive, spec 001, spec 002,
+  fleet rollouts, both history rewrites) is local-only. Note also that the
+  2026-12-09 rewrites re-hashed the line: the server tip no longer descends
+  from local `main`, so once credentials work again the push needs
+  `--force-with-lease` (or a deliberate fresh import) — the public content is
+  fully contained in local `main` as re-recorded ancestors.
 
-- **F-002 — Internal `gogs` LAN mirror is behind local `main`.** Local `main`
-  is ahead of the LAN remote (the user pushes it manually; the last manual push
-  landed `2ff7b77`). The merge adds the spec-002 delta.
-  *Next:* push `main` to the LAN mirror when convenient.
+- **F-002 — Internal `gogs` LAN mirror needs a re-push.** The line was
+  rewritten on 2026-12-09 to remove internal identifiers, so the mirror's
+  current tip no longer descends from local `main`; updating it requires a
+  force-push (preferably `--force-with-lease`), after which the server should
+  GC the now-unreachable pre-rewrite objects.
 
-- **F-003 — LAN mirror history contains a kube-context example.** 8 findings,
-  all one class: `README.md` (lines ~225/230) contained a literal
-  kube-context example `<kube-context redacted>`, introduced by
-  `d609123` (`feat: add per-session pinned kubeconfigs`) and removed by
-  `6649c43` (`chore: remove private org and cluster identifiers from docs`).
-  The public GitHub repository never contained those commits; the LAN mirror
-  does, in historical objects only (current content is clean).
-  *Deferred:* decision, not labour. Options: (a) accept the residual
-  low-risk exposure, or (b) rewrite LAN history on a mirror with the verified
-  bundle `~/oczjflow-backups/oczjflow-pre-scrub-20261209.bundle`
-  (2026-12-09, all 18 refs) and force-push, coordinating all LAN clones first.
-  Until decided, `privacy-last-scan.json` records `history findings=8`, which
-  is accurate.
+- **F-003 — LAN mirror history contains a kube-context example.** *Resolved
+  2026-12-09.* The literal kube-context (an internal cluster API hostname)
+  was scrubbed from the local history via `git filter-repo` (replaced with a
+  placeholder), and the scanner's residual pattern match on the placeholder
+  (`kind-example-repo`) is explicitly allowed in the local policy's `allow:`
+  list. `oczjflow privacy scan --history` now reports 0 findings. The public
+  GitHub repository never contained it. The LAN mirror's object store retains
+  the pre-scrub objects until server-side GC runs; clones created before
+  2026-12-09 keep their own copies. Rollback bundles retained at
+  `~/oczjflow-backups/oczjflow-pre-f003-20261209.bundle` and
+  `oczjflow-pre-scrub-20261209.bundle`.
 
-- **F-004 — `privacy status` exit-code bug.** *Fixed in `f908eec`*; listed for
+- **F-004 — `privacy status` exit-code bug.** *Fixed in `4784ba9`*; listed for
   traceability. `status` now runs the bindings check to completion.
 
 ## oczjflow
