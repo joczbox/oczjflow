@@ -37,6 +37,9 @@ Enforcement:
   `commit-msg` hooks.
 - `oczjflow privacy scan <org> --range <base>..HEAD --check` is the CI
   backstop for `--no-verify` bypasses.
+- Linked worktrees are accepted when their common git directory belongs to an
+  organization repository, so the installed hooks and `--repo <worktree>` scan
+  the checked-out content.
 - `oczjflow privacy status <org> --repo <path>` reports policy, hook, binding,
   and scan state.
 
