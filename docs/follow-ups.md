@@ -1,7 +1,7 @@
 # Deferred follow-ups
 
 Compiled 2026-12-09 when `002-worktree-scoped-sessions` was merged into `main`
-(`ba17726`) together with the `privacy status` fix (`a47169e`). The workflow has
+(`1a3c649`) together with the `privacy status` fix (`f908eec`). The workflow has
 been working in practice (a live author-review loop on a real pull request), so
 the items below are deliberately deferred rather than blocking. Tests at merge
 time: 124 render, 29 privacy, all green.
@@ -15,7 +15,7 @@ organization-agnostic items.
 ## Publication and remotes
 
 - **F-001 — GitHub pushes return 403.** The public repository is reachable but
-  push is denied with the current credentials, so everything since `fa9f703`
+  push is denied with the current credentials, so everything since `ffe9061`
   (branch gate, privacy archive, spec 001, spec 002, fleet rollouts, this merge)
   is local-only and the public repo is dozens of commits behind.
   *Deferred/blocked on:* credentials or repository-admin action.
@@ -24,24 +24,24 @@ organization-agnostic items.
 
 - **F-002 — Internal `gogs` LAN mirror is behind local `main`.** Local `main`
   is ahead of the LAN remote (the user pushes it manually; the last manual push
-  landed `821ff87`). The merge adds the spec-002 delta.
+  landed `2ff7b77`). The merge adds the spec-002 delta.
   *Next:* push `main` to the LAN mirror when convenient.
 
 - **F-003 — LAN mirror history contains a kube-context example.** 8 findings,
   all one class: `README.md` (lines ~225/230) contained a literal
   kube-context example `<kube-context redacted>`, introduced by
-  `ea4437e` (`feat: add per-session pinned kubeconfigs`) and removed by
-  `c995632` (`chore: remove private org and cluster identifiers from docs`).
+  `d609123` (`feat: add per-session pinned kubeconfigs`) and removed by
+  `6649c43` (`chore: remove private org and cluster identifiers from docs`).
   The public GitHub repository never contained those commits; the LAN mirror
   does, in historical objects only (current content is clean).
   *Deferred:* decision, not labour. Options: (a) accept the residual
   low-risk exposure, or (b) rewrite LAN history on a mirror with the verified
-  bundle `~/oczjflow-backups/oczjflow-pre-rewrite-20261209-101900.bundle`
+  bundle `~/oczjflow-backups/oczjflow-pre-scrub-20261209.bundle`
   (2026-12-09, all 18 refs) and force-push, coordinating all LAN clones first.
   Until decided, `privacy-last-scan.json` records `history findings=8`, which
   is accurate.
 
-- **F-004 — `privacy status` exit-code bug.** *Fixed in `a47169e`*; listed for
+- **F-004 — `privacy status` exit-code bug.** *Fixed in `f908eec`*; listed for
   traceability. `status` now runs the bindings check to completion.
 
 ## oczjflow
