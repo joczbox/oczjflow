@@ -8,8 +8,8 @@ time: 124 render, 29 privacy, all green.
 
 Each item lists what, why it is deferred, and the suggested next action.
 Identifiers that are local or internal are described, not reproduced.
-F-005 through F-009 (items specific to another organization) were moved to that
-organization's local notes; this file tracks only oczjflow and
+Organization-specific items (F-005 through F-010) were moved to the owning
+organizations' local notes; this file tracks only oczjflow and
 organization-agnostic items.
 
 ## Publication and remotes
@@ -43,13 +43,6 @@ organization-agnostic items.
 
 - **F-004 — `privacy status` exit-code bug.** *Fixed in `a47169e`*; listed for
   traceability. `status` now runs the bindings check to completion.
-
-## ExampleOrg
-
-- **F-010 — `0000000` lives on the feature branch.** The generated AGENTS.md
-  refresh was committed on `example-feature-branch` to avoid touching active
-  work; it belongs on `main` once the branch lands.
-  *Next:* cherry-pick or merge to `main` after the branch is merged.
 
 ## oczjflow
 

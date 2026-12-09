@@ -312,10 +312,10 @@ for p in apps/Widget libs/widget-core libs/widget-ui; do
   git -C "$B/$p" add f
   git -C "$B/$p" commit -qm init
 done
-iot=$(git -C "$B/apps/Widget" rev-parse HEAD)
-box=$(git -C "$B/libs/widget-core" rev-parse HEAD)
-git -C "$B" update-index --add --cacheinfo 160000,"$iot",apps/Widget
-git -C "$B" update-index --add --cacheinfo 160000,"$box",libs/widget-core
+app=$(git -C "$B/apps/Widget" rev-parse HEAD)
+core=$(git -C "$B/libs/widget-core" rev-parse HEAD)
+git -C "$B" update-index --add --cacheinfo 160000,"$app",apps/Widget
+git -C "$B" update-index --add --cacheinfo 160000,"$core",libs/widget-core
 git -C "$B" update-index --add --cacheinfo \
   160000,1111111111111111111111111111111111111111,apps/Ghost
 printf '# Guide\n\nHand-written rules.\n\n## Convention Packs\n\nuf section.\n' >"$B/AGENTS.md"
