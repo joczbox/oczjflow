@@ -177,7 +177,7 @@ oczjflow status <org>
     "directory": "/wip/worktrees/github.com/example-org/example-repo-pr-1234",
     "title": "example-repo@pr-1234 review",
     "state": "busy",
-    "project_id": "8d0068ff"
+    "project_id": "proj_example"
   }
 ]
 ```
