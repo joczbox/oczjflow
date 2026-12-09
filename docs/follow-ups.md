@@ -2,12 +2,15 @@
 
 Compiled 2026-12-09 when `002-worktree-scoped-sessions` was merged into `main`
 (`ba17726`) together with the `privacy status` fix (`a47169e`). The workflow has
-been working in practice (the JEP #4242 author-review loop), so the items below
-are deliberately deferred rather than blocking. Tests at merge time: 124 render,
-29 privacy, all green.
+been working in practice (a live author-review loop on a real pull request), so
+the items below are deliberately deferred rather than blocking. Tests at merge
+time: 124 render, 29 privacy, all green.
 
 Each item lists what, why it is deferred, and the suggested next action.
 Identifiers that are local or internal are described, not reproduced.
+F-005 through F-009 (items specific to another organization) were moved to that
+organization's local notes; this file tracks only oczjflow and
+organization-agnostic items.
 
 ## Publication and remotes
 
@@ -41,44 +44,6 @@ Identifiers that are local or internal are described, not reproduced.
 - **F-004 — `privacy status` exit-code bug.** *Fixed in `a47169e`*; listed for
   traceability. `status` now runs the bindings check to completion.
 
-## example-org
-
-- **F-005 — JEP #4242 review-fix commit is unpushed.** `42bdb68a`
-  (`refactor(*): address theme-A review points`) is committed in the
-  author-review worktree but not pushed to the fork; the PR is open and
-  mergeable and had ~32 unresolved review threads at last fetch.
-  *Next:* push with `oczjflow worktree push github.com/example-org
-  example-repo@example-telemetry` (author review pushes
-  normally), then work through the remaining threads and re-request review.
-
-- **F-006 — ExampleOrg `main` is 49 commits behind `origin/main`.**
-  *Next:* fast-forward local `main`; check whether
-  `example-telemetry` needs a rebase to stay mergeable.
-
-- **F-007 — Three stale worktrees need a decision.**
-  `example-repo@001-incluster-log-scraping` (64 unmerged commits),
-  `example-repo@olm-build` (detached, 3 dirty build artifacts, ~296 KB bundle —
-  save the diff/bundle before any removal), and
-  `example-repo@workspace-seed` (3 unmerged commits, distinct `localprivate`
-  remote).
-  *Deferred:* each is somebody's in-flight work; they must not be discarded.
-  *Next:* adopt as registered scopes, archive their branches, or remove the
-  worktrees after preserving the OLM artifacts.
-
-- **F-008 — Stale local `review/pr-4242` branch.** The observe scope was
-  closed (PR moved to the author-review worktree); the local branch has no
-  unique commits.
-  *Next:* `git branch -D review/pr-4242` in the canonical clone when
-  convenient.
-
-- **F-009 — Recurring truncation of the kind pin.**
-  `.opencode/kube/kind.yaml` keeps shrinking to 44 bytes with 0 contexts
-  (last mtime 2026-12-02) despite re-pinning; the shared-machine kubeconfig
-  drifted to an unrelated current-context, so pinned sessions are exposed.
-  *Deferred:* needs root-causing the writer (init/scaffold/kind config path).
-  *Next:* find what truncates the file, fix it, then re-pin the example-repo
-  kind context and verify survival before any kube-dependent work.
-
 ## ExampleOrg
 
 - **F-010 — `0000000` lives on the feature branch.** The generated AGENTS.md
@@ -95,14 +60,15 @@ Identifiers that are local or internal are described, not reproduced.
   (editor client inside a tab) are ever wanted, given the shell/editor split.
 
 - **F-013 — Add `worktree list --dirty` / `--unpushed`.** Auditability for
-  review scopes that hold unpushed fixes (like F-005).
+  review scopes that hold unpushed fixes.
 
 - **F-014 — History scan performance.** `privacy scan --history` is
   O(commits × files) with a per-file `git show` (~1 minute here); optimise with
   `git log --name-only` or per-rev `git grep`.
 
 - **F-015 — End-to-end acceptance run.** The workflow is validated by fixtures
-  and the live JEP loop, not by a scripted acceptance pass across a fresh org.
+  and a live author-review loop, not by a scripted acceptance pass across a
+  fresh org.
   *Next:* exercise `plan new → promote --create-worktree → work → push →
   close` end to end on a throwaway scope.
 

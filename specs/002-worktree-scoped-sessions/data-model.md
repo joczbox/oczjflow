@@ -143,9 +143,9 @@ overlay digest, missing environment file, branch checked out elsewhere.
 
 ```json
 {
-  "path": "/wip/worktrees/github.com/example-org/example-repo-pr-4242",
+  "path": "/wip/worktrees/github.com/example-org/example-repo-pr-1234",
   "role": "review",
-  "pr": 4242,
+  "pr": 1234,
   "issue": null,
   "base": "main",
   "push_remote": "origin",
@@ -160,7 +160,7 @@ overlay digest, missing environment file, branch checked out elsewhere.
 ## Example scope environment
 
 ```sh
-export OCZJFLOW_SCOPE='example-repo@pr-4242'
+export OCZJFLOW_SCOPE='example-repo@pr-1234'
 export OCZJFLOW_SCOPE_ROLE='review'
 export OCZJFLOW_KUBE_PROFILE='kind'
 ```

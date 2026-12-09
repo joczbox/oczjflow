@@ -23,7 +23,7 @@ repository tab (cramped, unnamed, no stable identity).
 The directory is `<worktree-root>/<repo_slug>-<slug>`; the tab is
 `<repo_slug>@<slug>`; the editor title contains the same identity. The slug is
 independent of the branch name and defaults to the branch with `/` replaced by
-`-` (`dev/issue-123` → `dev-issue-123`, `review/pr-4242` → `pr-4242`), with
+`-` (`dev/issue-123` → `dev-issue-123`, `review/pr-1234` → `pr-1234`), with
 `--slug` overriding.
 
 **Rationale**: Directory names cannot contain `/`, branches must be free to
@@ -218,17 +218,14 @@ repository instructions); trusting the PR (unacceptable).
 
 ## Verified behavior (2026-12-08)
 
-- A session created at
-  `/wip/worktrees/github.com/example-org/example-orgcontainer-openshell`
-  received project ID `8d0068ff…`, the same project as the canonical
-  `example-repo` checkout.
+- A session created in a developer worktree received the same project ID as
+  the canonical repository checkout.
 - `opencode debug config` in that worktree listed only the global config and
   `<worktree>/.opencode`.
-- A temporary `opencode.json` at `/wip/worktrees/github.com/example-org/`
-  was discovered; its absolute `instructions` entry merged into the effective
-  configuration.
-- A temporary `.opencode` symlink at that root exposed 32 organization agents;
-  removal plus `opencode reload` removed them.
+- A temporary `opencode.json` at an organization root was discovered; its
+  absolute `instructions` entry merged into the effective configuration.
+- A temporary `.opencode` symlink at that root exposed the organization's
+  agents; removal plus `opencode reload` removed them.
 - `zellij action new-tab` supports `--name`, `--cwd` and an initial command;
   `close-tab -t` exists; `list-panes -j` reports `pane_cwd`.
 - `privacy scan --repo <worktree>` fails with "repository is not under the org

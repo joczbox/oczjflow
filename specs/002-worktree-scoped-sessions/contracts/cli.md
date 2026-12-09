@@ -147,21 +147,21 @@ oczjflow status <org>
 ```json
 [
   {
-    "scope": "example-repo@pr-4242",
+    "scope": "example-repo@pr-1234",
     "repo": "example-repo",
     "repo_slug": "example-repo",
-    "slug": "pr-4242",
-    "path": "/wip/worktrees/github.com/example-org/example-repo-pr-4242",
+    "slug": "pr-1234",
+    "path": "/wip/worktrees/github.com/example-org/example-repo-pr-1234",
     "role": "review",
     "review_mode": "observe",
-    "branch": "review/pr-4242",
+    "branch": "review/pr-1234",
     "detached": false,
     "head": "0123456789abcdef",
     "dirty": false,
     "active": true,
     "tab": true,
     "session_id": "ses_example",
-    "pr": 4242,
+    "pr": 1234,
     "issue": null
   }
 ]
@@ -173,9 +173,9 @@ oczjflow status <org>
 [
   {
     "id": "ses_example",
-    "scope": "example-repo@pr-4242",
-    "directory": "/wip/worktrees/github.com/example-org/example-repo-pr-4242",
-    "title": "example-repo@pr-4242 review",
+    "scope": "example-repo@pr-1234",
+    "directory": "/wip/worktrees/github.com/example-org/example-repo-pr-1234",
+    "title": "example-repo@pr-1234 review",
     "state": "busy",
     "project_id": "8d0068ff"
   }
@@ -190,7 +190,7 @@ oczjflow status <org>
   "session": "github.com:example-org",
   "scopes": [],
   "drift": [
-    {"scope": "example-repo@pr-4242", "kind": "missing-tab"}
+    {"scope": "example-repo@pr-1234", "kind": "missing-tab"}
   ]
 }
 ```

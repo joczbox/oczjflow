@@ -24,19 +24,19 @@ oczjflow worktree add example-org example-repo telemetry \
 
 # A review scope for a pull request. Use --mode author for your own PR
 # (adopts the head branch) and --mode observe for a read/comment review.
-oczjflow worktree review example-org example-repo 4242 --mode observe
+oczjflow worktree review example-org example-repo 1234 --mode observe
 
 # Inspect and open both.
 oczjflow worktree list example-org
 oczjflow worktree open example-org example-repo@telemetry
-oczjflow worktree open example-org example-repo@pr-4242
+oczjflow worktree open example-org example-repo@pr-1234
 oczjflow tabs example-org --worktrees
 ```
 
 Expected:
 
 - two directories below `/wip/worktrees/<host>/example-org/`, one per scope;
-- two tabs named `example-repo@telemetry` and `example-repo@pr-4242`, both
+- two tabs named `example-repo@telemetry` and `example-repo@pr-1234`, both
   shell tabs with the scope directories as their cwd;
 - the existing editor sessions remain bound to those directories (resume them
   in your OpenCode client; the tabs do not launch a client);
@@ -44,12 +44,12 @@ Expected:
   own changes; neither branch is checked out in the other.
 
 Repeat with two pull requests whose head branches share a name; both must
-succeed because the local branches are `review/pr-4242` and `review/pr-1413`.
+succeed because the local branches are `review/pr-1234` and `review/pr-1235`.
 
 ## 2. Organization rules in every scope (US2)
 
 ```sh
-oczjflow worktree open example-org example-repo@pr-4242
+oczjflow worktree open example-org example-repo@pr-1234
 # In the scope session, confirm the organization guidance and the review tooling.
 # Then simulate untrusted content:
 printf '{"plugin":["/tmp/untrusted.ts"]}\n' > <review-scope>/opencode.json
@@ -62,7 +62,7 @@ Expected:
   plugins and MCP servers are available in the scope;
 - the added `opencode.json` and environment file are ignored by the overlay and
   are never executed;
-- `oczjflow worktree env example-org example-repo@pr-4242` reports the
+- `oczjflow worktree env example-org example-repo@pr-1234` reports the
   generated environment and overlay paths and digests.
 
 ## 3. Drift and cleanup (US3)
@@ -99,7 +99,7 @@ oczjflow worktree add example-org example-repo issue-77 --issue 77
 # expect branch dev/issue-77
 
 # Review push is refused without an explicit target.
-oczjflow worktree push example-org example-repo@pr-4242
+oczjflow worktree push example-org example-repo@pr-1234
 # expect refusal
 
 # Development push with no upstream defaults to origin.
@@ -139,5 +139,4 @@ that scope.
   refusals, and plan worktree promotion/linking.
 - Suites: `tests/render.sh` 119 assertions and `tests/privacy.sh` 29
   assertions pass.
-- A real pull-request review in `github.com:example-org` remains the final
-  acceptance check.
+- A live pull-request review remains the final acceptance check.
