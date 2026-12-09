@@ -22,6 +22,9 @@ organization-agnostic items.
   from local `main`, so once credentials work again the push needs
   `--force-with-lease` (or a deliberate fresh import) — the public content is
   fully contained in local `main` as re-recorded ancestors.
+  *Known residual (accepted 2026-12-09):* the local OpenCode project id
+  `8d0068ff` remains in 11 history blobs — a local database row id with no
+  standalone or exploitable value; the tip carries a placeholder.
 
 - **F-002 — Internal `gogs` LAN mirror needs a re-push.** The line was
   rewritten on 2026-12-09 to remove internal identifiers, so the mirror's
