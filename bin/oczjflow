@@ -2412,7 +2412,7 @@ privacy_status() {
       for spec in "$PRIVACY_REPO"/specs/*/spec.md; do
         [[ -e $spec ]] || continue
         id=$(basename "$(dirname "$spec")")
-        placeholders=$(grep -oE '\$\{[A-Z][A-Z0-9_]*\}' "$spec" | sed 's/[${}]//g' | sort -u)
+        placeholders=$(privacy_spec_placeholders "$spec")
         [[ -z $placeholders ]] && continue
         binding=$(privacy_annex)/projects/$(privacy_project)/bindings/$id/$env.yaml
         [[ -f $binding ]] || { echo "binding: missing for $id ($env)"; continue; }
