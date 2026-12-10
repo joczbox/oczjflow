@@ -261,6 +261,32 @@ chmod 600 "$ORG4/.opencode/privacy.yml"
 [[ $? -ne 0 ]] && pass "p29: tracked private annex path is rejected" \
   || fail "p29: tracked private annex path accepted"
 
+# --- built-in generic floor ------------------------------------------------
+FAKE_LL=$(printf '%s.%s.1.1' 169 254)
+printf '%s\n' "$FAKE_LL" >"$REPO/ll.txt"
+git -C "$REPO" add ll.txt
+"$OCZJFLOW" privacy scan "$ORG" --repo "$REPO" --staged --check >"$TMP/ll.log" 2>&1
+[[ $? -ne 0 ]] && grep -q private-link-local "$TMP/ll.log" \
+  && pass "p30: link-local address is blocked" \
+  || fail "p30: link-local address not blocked"
+git -C "$REPO" reset -q; rm -f "$REPO/ll.txt"
+
+FAKE_HOST=$(printf 'db.%s' internal)
+printf '%s\n' "$FAKE_HOST" >"$REPO/host.txt"
+git -C "$REPO" add host.txt
+"$OCZJFLOW" privacy scan "$ORG" --repo "$REPO" --staged --check >"$TMP/ih.log" 2>&1
+[[ $? -ne 0 ]] && grep -q internal-host "$TMP/ih.log" \
+  && pass "p31: internal host suffix is blocked" \
+  || fail "p31: internal host suffix not blocked"
+git -C "$REPO" reset -q; rm -f "$REPO/host.txt"
+
+printf 'host: %s\n' "$(printf 'db.%s' cluster.local)" >"$REPO/k8s.txt"
+git -C "$REPO" add k8s.txt
+"$OCZJFLOW" privacy scan "$ORG" --repo "$REPO" --staged --check >"$TMP/k8s.log" 2>&1
+[[ $? -eq 0 ]] && pass "p32: cluster.local is allowed" \
+  || fail "p32: cluster.local was blocked"
+git -C "$REPO" reset -q; rm -f "$REPO/k8s.txt"
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all privacy tests passed"

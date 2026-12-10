@@ -1286,6 +1286,21 @@ JSON
   export PATH=$OLD_PATH
 fi
 
+# --- x1. version stamp: baked copies report the stamp, not unknown --------
+STAMP_FILE="$OCZJFLOW_ROOT/.oczjflow-version"
+created_stamp=0
+if [[ ! -e "$STAMP_FILE" ]]; then
+  created_stamp=1
+  printf 'test-stamp-assertion\n' >"$STAMP_FILE"
+fi
+"$OCZJFLOW" gen "$GH_FIXTURE" >"$TMP/stamp.md" 2>&1
+grep -qF 'test-stamp-assertion' "$TMP/stamp.md" \
+  && pass "x1: baked .oczjflow-version is used as the version stamp" \
+  || fail "x1: baked .oczjflow-version was not used"
+if [[ $created_stamp == 1 ]]; then
+  rm -f "$STAMP_FILE"
+fi
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all render tests passed"

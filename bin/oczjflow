@@ -201,6 +201,10 @@ list_repos() {
 # working tree has uncommitted changes. Stamped into every generated
 # AGENTS.md so sessions can detect staleness against the current checkout.
 oczjflow_version() {
+  if [[ -r "$OCZJFLOW_ROOT/.oczjflow-version" ]]; then
+    tr -d '\n' < "$OCZJFLOW_ROOT/.oczjflow-version"
+    return 0
+  fi
   git -C "$OCZJFLOW_ROOT" describe --always --dirty 2>/dev/null || echo unknown
 }
 
@@ -3374,6 +3378,7 @@ privacy_load_rules() {
   PRIVACY_DENY=()
   PRIVACY_ALLOW+=('example\.(com|org|test)')
   PRIVACY_ALLOW+=('<(kind|okd)-[a-z0-9-]+>')
+  PRIVACY_ALLOW+=('cluster\.local')
   while IFS= read -r p; do
     p=$(privacy_unquote "$p")
     [[ -n $p ]] && PRIVACY_ALLOW+=("$p")
@@ -3458,6 +3463,12 @@ privacy_scan_line() {
   fi
   if [[ $line =~ (^|[^0-9])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}) ]]; then
     privacy_report private-address "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ (^|[^0-9])169\.254\.[0-9]{1,3}\.[0-9]{1,3} ]]; then
+    privacy_report private-link-local "$path" "$line_no" "$commit"; return 0
+  fi
+  if [[ $line =~ [A-Za-z0-9][A-Za-z0-9._%+-]*\.(internal|local|corp)([^A-Za-z0-9_.-]|$) ]]; then
+    privacy_report internal-host "$path" "$line_no" "$commit"; return 0
   fi
   if [[ $line =~ 127\.0\.0\.1:[0-9]+ ]]; then
     privacy_report loopback-port "$path" "$line_no" "$commit"; return 0
