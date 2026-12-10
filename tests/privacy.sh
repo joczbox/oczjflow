@@ -287,6 +287,27 @@ git -C "$REPO" add k8s.txt
   || fail "p32: cluster.local was blocked"
 git -C "$REPO" reset -q; rm -f "$REPO/k8s.txt"
 
+# --- explicit --repo outside the org root (publish Job layout) ---------------
+OUTSIDE=$TMP/elsewhere
+make_outside_repo() {
+  mkdir -p "$1"
+  git -C "$1" init -q -b main
+  git -C "$1" config user.email t@example.com
+  git -C "$1" config user.name T
+  git -C "$1" commit -qm init --allow-empty
+}
+make_outside_repo "$OUTSIDE"
+printf 'x\n' >"$OUTSIDE/probe.txt"
+git -C "$OUTSIDE" add probe.txt
+git -C "$OUTSIDE" commit -qm probe
+printf '%s\n' "$FAKE_IP2" >"$OUTSIDE/leak.txt"
+git -C "$OUTSIDE" add leak.txt
+git -C "$OUTSIDE" commit -qm leak
+"$OCZJFLOW" privacy scan "$ORG" --repo "$OUTSIDE" --range HEAD~1..HEAD --check >"$TMP/outside.log" 2>&1
+[[ $? -ne 0 ]] && grep -q private-address "$TMP/outside.log" \
+  && pass "p33: explicit --repo outside the org root is scanned (publish Job layout)" \
+  || fail "p33: explicit --repo outside the org root was not scanned"
+
 echo "---"
 if [[ $FAILURES -eq 0 ]]; then
   echo "all privacy tests passed"

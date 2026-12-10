@@ -3321,7 +3321,17 @@ privacy_annex() {
 # private annex live at the org root; public specs and hooks live in a
 # repository below it.
 privacy_resolve_repo() {
-  local repo=${1:-$PWD} top common
+  local repo=${1:-} top common
+  if [[ -n $repo ]]; then
+    # An explicit --repo is accepted anywhere on disk: the org supplies the
+    # policy context (ORG_ROOT) while the target checkout may be staged
+    # elsewhere (e.g. the publish Job's working copy).
+    top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || \
+      die "not a git repository: $repo (pass --repo <path>)"
+    PRIVACY_REPO=$(cd "$top" && pwd -P)
+    return 0
+  fi
+  repo=$PWD
   top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || \
     die "not a git repository: $repo (pass --repo <path>)"
   top=$(cd "$top" && pwd -P)
