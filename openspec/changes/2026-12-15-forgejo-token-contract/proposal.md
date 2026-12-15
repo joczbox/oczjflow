@@ -16,15 +16,15 @@ git helper shipped in the toolkit, a `.oczjflow-forgejo` opt-in marker
 same-host multi-account remotes, and documented OpenShell provider injection
 for sandboxes.
 
-## Motivation
+## Why
 
 Real working sessions now push to a self-hosted Forgejo as well as to GitHub.
 Today the GitHub path is supported by a two-part contract: `gh.env` in the
-session tmp dir (sourcing `GH_TOKEN`) plus a host-scoped git credential helper
-(`gh auth git-credential`). Git operations against GitHub authenticate with no
-token in any remote URL or committed file. The Forgejo path has none of this:
-tokens are exported by hand into a live shell, no credential helper is wired,
-and remote URLs are the only place friction shows up.
+session tmp dir (sourcing `GH_TOKEN`) plus a host-scoped git credential
+helper (`gh auth git-credential`). Git operations against GitHub authenticate
+with no token in any remote URL or committed file. The Forgejo path has none
+of this: tokens are exported by hand into a live shell, no credential helper
+is wired, and remote URLs are the only place friction shows up.
 
 Concretely, the working tree for one repo commonly carries: an upstream
 GitHub remote, a GitHub fork of it, a local bare mirror (no auth), and a
@@ -32,6 +32,21 @@ Forgejo mirror or fork. Each of those remotes deserves exactly the same
 first-class treatment the GitHub remote already has — and the two GitHub
 remotes today already share `GH_TOKEN`, which is correct for one account and
 insufficient for more than one.
+
+## What Changes
+
+## What Changes
+
+Federate the per-org session token contract to self-hosted Gitea/Forgejo:
+
+- session-env sources every `tmp/*.env` (gh.env unchanged);
+- new `fj-git-credential` helper selects per-path tokens
+  (`fj-<owner>.env` over `fj.env`), host-scoped wiring, byte-exact output;
+- `init`/`scaffold` enable via `.oczjflow-forgejo` marker, `--forgejo`, or
+  Gitea/Forgejo remote detection; scaffold installs the helper and prints
+  (never writes) token creation + wiring commands;
+- sandbox injection documented as provider-only; base egress policy unchanged;
+  forgejo-only scope, GitHub untouched.
 
 ## Current state (as-is)
 
