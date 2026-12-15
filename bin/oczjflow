@@ -42,6 +42,10 @@
 #              hosted elsewhere but whose repository has a github.com remote
 #              (writes the <org-root>/.oczjflow-github marker; honoured by
 #              gen/init/scaffold/status)
+#   --forgejo  Enable the Forgejo token contract for a workspace whose clones
+#              include a Gitea/Forgejo remote
+#              (writes the <org-root>/.oczjflow-forgejo marker; honoured by
+#              init/scaffold)
 #
 # <org> is resolved in one of three ways:
 #   - an absolute org-root path
@@ -233,6 +237,49 @@ enable_github_contract() {
   echo "github contract: enabled for this workspace ($marker)"
 }
 
+# The per-session Forgejo token contract is opt-in: a workspace enables it
+# with the '--forgejo' marker file below, or automatically when one of its
+# clones declares a remote whose host looks like a Gitea/Forgejo instance
+# (a 'forgejo' or 'gitea' token in the host). The GitHub contract is not
+# affected by any of this.
+forgejo_host_detected() {
+  local d url
+  [[ -d $ORG_ROOT ]] || return 1
+  for d in "$ORG_ROOT"/*/; do
+    [[ -e $d/.git ]] || continue
+    while IFS= read -r url; do
+      case "$(printf '%s' "$url" | tr 'A-Z' 'a-z')" in
+        *forgejo*|*gitea*) return 0 ;;
+      esac
+    done < <(git -C "$d" remote -v 2>/dev/null | awk '{print $2}' | sort -u)
+  done
+  return 1
+}
+
+forgejo_contract_enabled() {
+  [[ ${FORCE_FORGEJO:-0} == 1 ]] \
+    || [[ -f $ORG_ROOT/.oczjflow-forgejo ]] \
+    || forgejo_host_detected
+}
+
+enable_forgejo_contract() {
+  local marker=$ORG_ROOT/.oczjflow-forgejo
+  [[ -f $marker ]] && return 0
+  echo "Forgejo token contract enabled for this workspace." >"$marker"
+  echo "forgejo contract: enabled for this workspace ($marker)"
+}
+
+# Install the org-scoped forgejo credential helper (never writes a token;
+# the token file is the user's to create, mode 600, with FJ_TOKEN=...).
+install_fj_credential() {
+  local dir=$1
+  local src="$OCZJFLOW_ROOT/bin/fj-git-credential"
+  [[ -f $src ]] || die "missing toolkit helper: $src"
+  mkdir -p "$dir/scripts"
+  chmod 700 "$dir/scripts"
+  install -m 755 "$src" "$dir/scripts/fj-git-credential"
+}
+
 render() {
   local repos first_repo repo_table tab_table token_section="" token_template
   local org_kind_section tab_maintenance worktree_extra="" slug_def=""
@@ -343,22 +390,28 @@ cmd_gen() {
   render
 }
 
-# Create the workspace-local GitHub session scaffolding. Never writes a token:
-# the token file is the user's to create (mode 600, `GH_TOKEN=...`).
+# Create the workspace-local session scaffolding (GitHub, Forgejo, kube).
+# Never writes a token: token files are the user's to create (mode 600).
 scaffold_session_env() {
   local dir=$ORG_ROOT/.opencode
   local envf=$dir/session-env.sh
-  local want_github=0 want_kube=0
+  local want_github=0 want_kube=0 want_forgejo=0
   if github_contract_enabled; then want_github=1; fi
+  if forgejo_contract_enabled; then want_forgejo=1; fi
   if [[ -d $(kube_dir) ]]; then want_kube=1; fi
-  if [[ $want_github == 0 && $want_kube == 0 ]]; then
-    echo "session env: skipped (no GitHub contract and no kube pin)"
+  if [[ $want_github == 0 && $want_kube == 0 && $want_forgejo == 0 ]]; then
+    echo "session env: skipped (no GitHub contract, no Forgejo contract, and no kube pin)"
     return 0
   fi
 
   if [[ $want_github == 1 ]]; then
     mkdir -p "$dir/ghconfig" "$dir/tmp"
     chmod 700 "$dir/ghconfig" "$dir/tmp"
+  fi
+  if [[ $want_forgejo == 1 ]]; then
+    mkdir -p "$dir/tmp" "$dir/scripts"
+    chmod 700 "$dir/tmp" "$dir/scripts"
+    install_fj_credential "$dir"
   fi
 
   if [[ -e $envf ]]; then
@@ -382,11 +435,19 @@ ENV
     cat >>"$envf" <<'ENV'
 # GH_TOKEN takes precedence over any global `gh auth login` on this machine.
 export GH_CONFIG_DIR="$ORG/.opencode/ghconfig"
-if [[ -f "$ORG/.opencode/tmp/gh.env" ]]; then
+ENV
+  fi
+
+  if ! grep -q 'tmp/\*\.env' "$envf"; then
+    cat >>"$envf" <<'ENV'
+# Source every session token env file this session may use (mode 600
+# expected). gh.env carries GH_TOKEN; fj.env carries FJ_TOKEN.
+for f in "$ORG"/.opencode/tmp/*.env; do
+  [ -f "$f" ] || continue
   set -a
-  . "$ORG/.opencode/tmp/gh.env"
+  . "$f"
   set +a
-fi
+done
 ENV
   fi
 
@@ -401,6 +462,18 @@ ENV
       echo "session token: MISSING — create it once with:"
       echo "  ( umask 077; printf 'GH_TOKEN=%s\\n' '<token>' > $dir/tmp/gh.env )"
     fi
+  fi
+
+  if [[ $want_forgejo == 1 ]]; then
+    if [[ -f $dir/tmp/fj.env ]]; then
+      echo "forgejo token: present ($dir/tmp/fj.env)"
+    else
+      echo "forgejo token: MISSING — create it once with:"
+      echo "  ( umask 077; printf 'FJ_TOKEN=%s\\n' '<token>' > $dir/tmp/fj.env )"
+    fi
+    echo "forgejo helper: $dir/scripts/fj-git-credential"
+    echo "forgejo wiring (per host, once):"
+    echo "  git config --global credential.https://<forgejo-host>.helper '!$dir/scripts/fj-git-credential'"
   fi
 }
 
@@ -577,6 +650,7 @@ ensure_local_excludes() {
 cmd_init() {
   resolve_org_root "$1"
   [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
+  [[ ${FORCE_FORGEJO:-0} == 1 ]] && enable_forgejo_contract
   local target=$ORG_ROOT/AGENTS.md
   if [[ -f $target ]]; then
     local bak=$target.bak-$(date +%Y%m%d-%H%M%S)
@@ -990,6 +1064,7 @@ cmd_repos() {
 cmd_scaffold() {
   resolve_org_root "$1"
   [[ ${FORCE_GITHUB:-0} == 1 ]] && enable_github_contract
+  [[ ${FORCE_FORGEJO:-0} == 1 ]] && enable_forgejo_contract
   ensure_local_excludes
   scaffold_session_env
   ensure_kube_scaffold
@@ -4170,11 +4245,13 @@ EOF
 
 parse_org_args() {
   FORCE_GITHUB=0
+  FORCE_FORGEJO=0
   ARG_ORG=""
   local a
   for a in "$@"; do
     case $a in
       --github) FORCE_GITHUB=1 ;;
+      --forgejo) FORCE_FORGEJO=1 ;;
       -*) die "unknown option: $a" ;;
       *) [[ -z $ARG_ORG ]] || die "unexpected extra argument: $a"; ARG_ORG=$a ;;
     esac
