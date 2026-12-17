@@ -1377,8 +1377,13 @@ worktree_build_env() { # repo_slug slug role [kube_profile]
   printf '%s\n' "$file"
 }
 
-worktree_bootstrap() { # env_file path [session_id]
-  local env=$1 path=$2 sid=${3:-} cmd=""
+# Worktree panes must be script(1)-logged too. The final interactive shell
+# runs inside `script -q -f -a`, naming a log under ~/.log/zellij/, so the
+# global logging invariant holds for scoped worktree tabs as well. Explicit
+# `opencode` sessions are left unwrapped: opencode records its own
+# conversation state and wrapping the TUI only captures escape sequences.
+worktree_bootstrap() { # env_file path [session_id] repo_slug slug
+  local env=$1 path=$2 sid=${3:-} repo_slug=${4:-} slug=${5:-} cmd=""
   if [[ -f $ORG_ROOT/.opencode/session-env.sh ]]; then
     cmd=". $(printf '%q' "$ORG_ROOT/.opencode/session-env.sh"); "
   fi
@@ -1386,7 +1391,13 @@ worktree_bootstrap() { # env_file path [session_id]
   if [[ -n $sid ]]; then
     cmd+="exec opencode $(printf '%q' "$path") --session $(printf '%q' "$sid")"
   else
-    cmd+="exec bash -l"
+    local log=""
+    if [[ -n $repo_slug && -n $slug ]]; then
+      log="\$HOME/.log/zellij/worktree-${repo_slug}-${slug}-\$(date +%s).log"
+    else
+      log="\$HOME/.log/zellij/worktree-\$(date +%s).log"
+    fi
+    cmd+="exec script -q -f -a $log -c 'bash -l'"
   fi
   printf '%s\n' "$cmd"
 }
@@ -1397,7 +1408,7 @@ worktree_ensure_tab() { # repo_slug slug path env [session_id]
   name=$(worktree_tab_name "$repo_slug" "$slug")
   existing=$(worktree_tab_for_path "$path" "$name")
   if [[ -n $existing ]]; then printf '%s\n' "$existing"; return 0; fi
-  bootstrap=$(worktree_bootstrap "$env" "$path" "$sid")
+  bootstrap=$(worktree_bootstrap "$env" "$path" "$sid" "$repo_slug" "$slug")
   command -v zellij >/dev/null || return 1
   zellij --session "$SESSION" action new-tab \
     --name "$name" --cwd "$path" -- bash -lc "$bootstrap" >/dev/null 2>&1 || return 1

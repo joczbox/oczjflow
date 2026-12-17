@@ -1076,7 +1076,8 @@ FAKE
   : >"$TMP/fake-log"
   "$OCZJFLOW" worktree open "$WT" repo@demo >"$TMP/w7.log" 2>&1
   if grep -q 'repo@demo' "$TMP/fake-tabs" \
-     && grep -q 'exec bash -l' "$TMP/fake-log" \
+     && grep -q 'script -q -f -a' "$TMP/fake-log" \
+     && grep -q "'bash -l'" "$TMP/fake-log" \
      && ! grep -q 'opencode api post' "$TMP/fake-log"; then
     pass "w7: worktree open creates a shell tab without launching an editor"
   else
